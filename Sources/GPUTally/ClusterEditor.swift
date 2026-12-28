@@ -41,7 +41,7 @@ struct ClusterEditor: View {
     private var whole: SlurmReport.Whole { state.snapshot?.slurm?.whole ?? .account }
 
     private var limitError: String? {
-        limitText.isEmpty || draft.limitGPUHours != nil ? nil : "上限は0より大きい数値で入力してください"
+        limitText.isEmpty || draft.limitGPUHours != nil ? nil : String(localized: "上限は0より大きい数値で入力してください")
     }
     private var problem: String? { limitError ?? draft.validationError() }
 
@@ -76,7 +76,7 @@ struct ClusterEditor: View {
             HStack(spacing: 12) {
                 IconChip(symbol: "server.rack", color: .indigo, side: 40)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(saved == nil ? "新しいスパコン" : draft.displayName).font(.title3.weight(.semibold)).lineLimit(1)
+                    Text(saved == nil ? String(localized: "新しいスパコン") : draft.displayName).font(.title3.weight(.semibold)).lineLimit(1)
                     Text(saved == nil ? "SSHの接続先を入力し、接続テストで確かめてから追加します。" : "\(draft.sshHost)・\(source)")
                         .font(.callout).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
                 }
@@ -98,20 +98,20 @@ struct ClusterEditor: View {
                         Text(status.title)
                     }
                 } label: {
-                    if status.advice.isEmpty { Text("状態") } else { RowLabel("状態", status.advice) }
+                    if status.advice.isEmpty { Text("状態") } else { RowLabel("状態", "\(status.advice)") }
                 }
                 if let s = state.snapshot {
                     LabeledContent("最終更新", value: Format.time(s.fetchedAt))
                     if let r = s.slurm {
-                        LabeledContent("累積", value: "自分 \(Format.hours(r.mine.totalGPUHours)) / \(r.whole.label) "
-                                       + "\(r.wholeTotal.map(Format.hours) ?? "—") GPU時間")
+                        LabeledContent("累積", value: String(localized:
+                            "自分 \(Format.hours(r.mine.totalGPUHours)) / \(r.whole.label) \(r.wholeTotal.map(Format.hours) ?? "—") GPU時間"))
                     }
                 }
             }
         }
     }
 
-    private var source: String { draft.kind == .slurm ? "Slurm" : "コマンドで取得" }
+    private var source: String { draft.kind == .slurm ? "Slurm" : String(localized: "コマンドで取得") }
 
     private var connection: some View {
         Section("接続") {
@@ -138,7 +138,7 @@ struct ClusterEditor: View {
             VStack(alignment: .leading, spacing: 12) {
                 GuideStep(1, "必要ならVPNに接続します", "いつものVPNアプリでつないでください。GPUTallyはVPNを操作しません。")
                 GuideStep(2, "ターミナルからパスワードなしで入れるか確かめます", "GPUTallyは同じ鍵と ~/.ssh/config を使います。",
-                          command: "ssh \(draft.sshHost.isEmpty ? "接続先" : draft.sshHost)")
+                          command: "ssh \(draft.sshHost.isEmpty ? String(localized: "接続先") : draft.sshHost)")
                 GuideStep(3, "鍵にパスフレーズがあれば、ssh-agentに登録します", "GPUTallyはパスフレーズを尋ねません。",
                           command: "ssh-add --apple-use-keychain \(keyFile)")
                 GuideStep(4, "パスワードやワンタイムパスワードが必要な場合",
@@ -171,7 +171,7 @@ struct ClusterEditor: View {
     private var target: some View {
         Section {
             if noAccounts {
-                LabeledContent("account", value: "使われていません")
+                LabeledContent("account", value: String(localized: "使われていません"))
             } else {
                 accountRow("account", prompt: "課題番号など。空なら所属すべて")
             }
@@ -183,7 +183,7 @@ struct ClusterEditor: View {
     }
 
     /// 一覧を取得できていればプルダウン、まだなら入力欄と取得ボタン。
-    @ViewBuilder private func accountRow(_ label: String, prompt: String) -> some View {
+    @ViewBuilder private func accountRow(_ label: LocalizedStringKey, prompt: LocalizedStringKey) -> some View {
         if let names = accountCache[draft.connectionKey], !typesAccount {
             LabeledContent(label) {
                 Menu(accountTitle) {
@@ -220,7 +220,7 @@ struct ClusterEditor: View {
 
     private var accountTitle: String {
         if !draft.accounts.isEmpty { return draft.accounts.joined(separator: ", ") }
-        return draft.kind == .slurm ? "所属すべて" : "選択してください"
+        return draft.kind == .slurm ? String(localized: "所属すべて") : String(localized: "選択してください")
     }
 
     /// Slurm は複数選べる。それ以外は {group} に入る1つだけ。
@@ -294,7 +294,7 @@ struct ClusterEditor: View {
         case .month: EmptyView()
         case .fiscalYear:
             Picker("開始月", selection: $draft.fiscalStartMonth) {
-                ForEach(1...12, id: \.self) { Text("\($0)月").tag($0) }
+                ForEach(1...12, id: \.self) { Text(Calendar.current.monthSymbols[$0 - 1]).tag($0) }
             }
         case .since:
             DatePicker("開始日", selection: $draft.sinceDate, displayedComponents: .date)
@@ -363,7 +363,7 @@ struct ClusterEditor: View {
         guard unaffected != new, let i = steps.firstIndex(where: { $0.kind == .usage }),
               [.ok, .warning, .failed].contains(steps[i].status) else { return }
         steps[i].status = .pending
-        steps[i].detail = "設定を変えたので、まだ確認していません"
+        steps[i].detail = String(localized: "設定を変えたので、まだ確認していません")
         steps[i].hint = ""
     }
 
@@ -383,11 +383,11 @@ struct ClusterEditor: View {
 
 private struct GuideStep: View {
     let number: Int
-    let title: String
-    let detail: String
+    let title: LocalizedStringKey
+    let detail: LocalizedStringKey
     var command: String?
 
-    init(_ number: Int, _ title: String, _ detail: String, command: String? = nil) {
+    init(_ number: Int, _ title: LocalizedStringKey, _ detail: LocalizedStringKey, command: String? = nil) {
         self.number = number; self.title = title; self.detail = detail; self.command = command
     }
 

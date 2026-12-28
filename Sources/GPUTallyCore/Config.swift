@@ -50,7 +50,7 @@ public struct ClusterConfig: Codable, Identifiable, Equatable, Sendable {
         scope: UsageScope = .me, accounts: [String] = [], periodKind: PeriodKind = .fiscalYear,
         fiscalStartMonth: Int = 4, sinceDate: Date = Date(), untilDate: Date? = nil,
         limitGPUHours: Double? = nil, setupCommand: String = "", customCommand: String = "",
-        customPattern: String = "", customUnit: String = "ポイント"
+        customPattern: String = "", customUnit: String = String(localized: "ポイント")
     ) {
         self.id = id; self.name = name; self.sshHost = sshHost; self.kind = kind
         self.scope = scope; self.accounts = accounts; self.periodKind = periodKind
@@ -59,7 +59,7 @@ public struct ClusterConfig: Codable, Identifiable, Equatable, Sendable {
         self.customCommand = customCommand; self.customPattern = customPattern; self.customUnit = customUnit
     }
 
-    public var displayName: String { name.isEmpty ? (sshHost.isEmpty ? "未設定" : sshHost) : name }
+    public var displayName: String { name.isEmpty ? (sshHost.isEmpty ? String(localized: "未設定") : sshHost) : name }
 
     /// 期間の [開始, 終了)。終了が決まっていなければ nil。
     public func period(now: Date, calendar: Calendar) -> (start: Date, end: Date?) {
@@ -97,10 +97,10 @@ public struct ClusterConfig: Codable, Identifiable, Equatable, Sendable {
     /// 接続先だけの不備。ログインするだけなら、ほかの項目は未入力でもよい。
     public func hostError() -> String? {
         let host = sshHost.trimmingCharacters(in: .whitespaces)
-        if host.isEmpty { return "SSHの接続先が未入力です" }
+        if host.isEmpty { return String(localized: "SSHの接続先が未入力です") }
         // "-oProxyCommand=..." のような値が ssh のオプションとして解釈されるのを防ぐ。
         if host.hasPrefix("-") || host.contains(where: { $0.isWhitespace }) {
-            return "SSHの接続先に使えない文字が含まれています"
+            return String(localized: "SSHの接続先に使えない文字が含まれています")
         }
         return nil
     }
@@ -109,13 +109,13 @@ public struct ClusterConfig: Codable, Identifiable, Equatable, Sendable {
     public func validationError() -> String? {
         if let e = hostError() { return e }
         if kind == .custom {
-            if customCommand.trimmingCharacters(in: .whitespaces).isEmpty { return "取得コマンドが未入力です" }
+            if customCommand.trimmingCharacters(in: .whitespaces).isEmpty { return String(localized: "取得コマンドが未入力です") }
             if (customCommand + customPattern).contains("{group}"), accounts.isEmpty {
-                return "グループ名が未入力です"
+                return String(localized: "グループ名が未入力です")
             }
             if let e = CustomParser.patternError(customPattern) { return e }
         }
-        if periodKind == .since, let until = untilDate, until < sinceDate { return "終了日が開始日より前です" }
+        if periodKind == .since, let until = untilDate, until < sinceDate { return String(localized: "終了日が開始日より前です") }
         return nil
     }
 }
@@ -165,12 +165,12 @@ public struct CustomPreset: Identifiable, Sendable {
             name: "ABCI 3.0 (show_point)",
             command: "show_point -g {group}",
             pattern: #"^\s*{group}\s+\S+\s+\S+\s+(?<used>[\d,.]+)\s+(?<limit>[\d,.]+)\s+[\d.]+\s*$"#,
-            unit: "ABCIポイント"),
+            unit: String(localized: "ABCIポイント")),
         // gid / group_name / deposit / balance
         CustomPreset(
             name: "TSUBAME4.0 (t4-user-info)",
             command: "t4-user-info group point -g {group}",
             pattern: #"^\s*\d+\s+{group}\s+[\d,.]+\s+(?<remaining>[\d,.]+)\s*$"#,
-            unit: "TSUBAMEポイント"),
+            unit: String(localized: "TSUBAMEポイント")),
     ]
 }

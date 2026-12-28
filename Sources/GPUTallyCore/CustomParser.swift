@@ -5,13 +5,13 @@ public enum CustomParser {
 
     public static func patternError(_ pattern: String) -> String? {
         guard groups.contains(where: { pattern.contains("(?<\($0)>") }) else {
-            return "正規表現に (?<used>…) (?<limit>…) (?<remaining>…) のどれかが必要です"
+            return String(localized: "正規表現に (?<used>…) (?<limit>…) (?<remaining>…) のどれかが必要です")
         }
         do {
             _ = try regex(pattern, group: "x")
             return nil
         } catch {
-            return "正規表現の書式が正しくありません"
+            return String(localized: "正規表現の書式が正しくありません")
         }
     }
 

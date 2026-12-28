@@ -8,7 +8,7 @@
   <img src="docs/popover-dark.png" width="300" alt="Menu bar popover, dark mode">
 </p>
 
-GPUTally logs in to your cluster over SSH and reads your usage with standard Slurm commands. **The app's interface is currently in Japanese only.** The names and numbers in the screenshots are made up.
+GPUTally logs in to your cluster over SSH and reads your usage with standard Slurm commands. The app is in English or Japanese, following your Mac's language. The names and numbers in the screenshots are made up.
 
 What it shows:
 
@@ -42,7 +42,7 @@ Without Homebrew, clone this repository, run `./scripts/build-app.sh`, and move 
 
 ### Update
 
-Settings → 情報 (About) shows whether a new version is available. The daily automatic check can be turned off there.
+Settings → About shows whether a new version is available. The daily automatic check can be turned off there.
 
 ```bash
 brew update && brew upgrade gputally
@@ -74,34 +74,36 @@ GPUTally runs your own `/usr/bin/ssh`, with your usual keys and `~/.ssh/config`.
      UseKeychain yes
    ```
 
-4. Enter the host in Settings and press 接続テスト (Test Connection). It tells you which step failed: configuration, key, network, login, or fetching the data.
-5. Once login works, GPUTally lists the Slurm accounts you belong to, and you can pick one or more from the account menu under 集計 (Totals). For a name that isn't listed, use 直接入力する (Enter manually).
+4. Enter the host in Settings and press Test Connection. It tells you which step failed: configuration, key, network, login, or fetching the data.
+5. Once login works, GPUTally lists the Slurm accounts you belong to, and you can pick one or more from the Account menu under Usage. For a name that isn't listed, choose Type a Name.
 
 If you use another ssh-agent such as 1Password's, set it with `IdentityAgent` in `~/.ssh/config`. An `SSH_AUTH_SOCK` set in your shell profile doesn't reach apps opened from Finder.
 
 ### Clusters that need a password or one-time code
 
-Press ターミナルでログイン (Log In with Terminal) and authenticate there. GPUTally reuses that connection (SSH ControlMaster) for as long as it lasts. Don't use this if your center forbids connection sharing.
+Press Log In with Terminal and authenticate there. GPUTally reuses that connection (SSH ControlMaster) for as long as it lasts. Don't use this if your center forbids connection sharing.
 
 ## Your usage and the whole account
 
-Every update fetches both your usage and that of the other people in the account. The 使う数字 setting only chooses which of the two appears in the menu bar and is compared with the limit.
+Every update fetches both your usage and that of the other people in the account. The Usage to show setting only chooses which of the two appears in the menu bar and is compared with the limit.
 
 Some clusters hide other people's jobs (`PrivateData` in slurmdbd includes `jobs`), so regular users see only their own. GPUTally then gets the total for everyone else from `sreport`:
 
 - "Others" is the account total from `sreport` minus your own usage from `sreport`. These are hourly rollups, so the most recent usage isn't included.
-- "Whole account" is your latest usage from `sacct` plus "others". It differs from the `sreport` account total only by your own most recent usage.
-- Child accounts are included in the whole account.
+- "Account total" is your latest usage from `sacct` plus "others". It differs from the `sreport` account total only by your own most recent usage.
+- Child accounts are included in the account total.
 - Today, this month, charts, breakdowns, running, and pending cover only your own jobs.
-- If the totals are hidden too (`PrivateData` includes `usage`), or `sreport` isn't available, the whole account shows "—".
+- If the totals are hidden too (`PrivateData` includes `usage`), or `sreport` isn't available, the account total shows "—".
 
-If the cluster doesn't use accounts (you belong to none, and none of your jobs has one), GPUTally adds up every user's jobs and shows the whole cluster. If jobs are private, it shows "—" and explains why.
+If the cluster doesn't use accounts (you belong to none, and none of your jobs has one), GPUTally adds up every user's jobs and shows them as "Cluster total". If jobs are private, it shows "—" and explains why.
 
 If you don't pick an account, your own usage also includes accounts you no longer belong to.
 
 ## Settings and network access
 
-Under 表示 (Display) you can follow the system appearance or always use light or dark mode. Changes to a cluster take effect only after you press 保存 (Save).
+Under Display you can follow the system appearance or always use light or dark mode. Changes to a cluster take effect only after you press Save.
+
+The app uses English or Japanese, whichever comes first in your Mac's language list, and English if neither is there. Dates, times, and numbers follow your region.
 
 Settings are stored in `~/Library/Application Support/GPUTally/config.json`.
 
@@ -111,11 +113,11 @@ GPUTally talks only to the clusters you set up (including jump hosts) and to Git
 
 | Status | Meaning | Automatic updates |
 |---|---|---|
-| 更新できています | The last update succeeded | At the interval you set |
-| スパコンに届きません | Can't reach the cluster, for example because the VPN is down | Resume once it's reachable (checked every minute and when the network changes) |
-| 認証が必要です | The key can't be used, or a password is needed | Stopped, so repeated failures don't get you blocked |
-| ホスト鍵の確認が必要です / 変わっています | New host, or its key differs from the saved one | Stopped |
-| 使用量を取得できません | Login worked, but a command failed | Retry at the interval you set |
+| Up to date | The last update succeeded | At the interval you set |
+| Can't reach the cluster | The VPN is down, for example | Resume once it's reachable (checked every minute and when the network changes) |
+| Login required | The key can't be used, or a password is needed | Stopped, so repeated failures don't get you blocked |
+| Host key needs to be verified / has changed | New host, or its key differs from the saved one | Stopped |
+| Couldn't get your usage | Login worked, but a command failed | Retry at the interval you set |
 
 The menu bar item is dimmed while the data can't be updated.
 
@@ -132,13 +134,13 @@ GPU hours = allocated GPUs × elapsed time. There is no weighting by GPU model, 
 - Days follow your Mac's time zone.
 - The limit set in Slurm comes from `GrpTRESMins` and `GrpTRESRaw` in `sshare`. Depending on the configuration, that usage decays over time and won't match the cumulative value. QOS limits aren't supported.
 
-Each update reads every job since the start of the period again. If your account runs many jobs, choose a longer update interval. If fetching the whole account takes 60 seconds or more, GPUTally stops and shows only your usage.
+Each update reads every job since the start of the period again. If your account runs many jobs, choose a longer refresh interval. If fetching the whole account takes 60 seconds or more, GPUTally stops and shows only your usage.
 
 The only commands it runs on the cluster are `sacct`, `squeue`, `sshare`, `sreport`, `sacctmgr show`, `date`, and `id`. It writes nothing there.
 
 ## Clusters without Slurm
 
-Set 取得方法 (Source) to その他 (Other) to run any command and read numbers from its output with a regular expression. There are presets for ABCI 3.0 (`show_point`) and TSUBAME4.0 (`t4-user-info group point`). Both follow the sample output in the official documentation and haven't been tested on the real systems.
+Set Source to Other (custom command) to run any command and read numbers from its output with a regular expression. There are presets for ABCI 3.0 (`show_point`) and TSUBAME4.0 (`t4-user-info group point`). Both follow the sample output in the official documentation and haven't been tested on the real systems.
 
 ## Development
 
@@ -146,7 +148,9 @@ Set 取得方法 (Source) to その他 (Other) to run any command and read numbe
 ./scripts/check.sh
 ```
 
-This builds the app and runs the tests. You need only the Command Line Tools, not Xcode. The tests use a fake `ssh` and fake Slurm commands from `Tests/Fixtures` and never connect to a cluster.
+This builds the app, runs the tests, and checks that every piece of text has an English translation. You need only the Command Line Tools, not Xcode. The tests use a fake `ssh` and fake Slurm commands from `Tests/Fixtures` and never connect to a cluster.
+
+Text in the source code is Japanese, and the English is in `Resources/en.lproj/Localizable.strings`.
 
 Redraw the icon with `swift scripts/make-icon.swift Resources/AppIcon.icns`. The version is set in `scripts/version.sh`.
 

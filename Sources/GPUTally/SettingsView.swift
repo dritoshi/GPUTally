@@ -101,10 +101,10 @@ struct SettingsView: View {
 
     private var title: String {
         switch model.pane {
-        case .general: return "一般"
-        case .display: return "表示"
-        case .about: return "情報"
-        case .cluster(let id): return saved(id)?.displayName ?? "新しいスパコン"
+        case .general: return String(localized: "一般")
+        case .display: return String(localized: "表示")
+        case .about: return String(localized: "情報")
+        case .cluster(let id): return saved(id)?.displayName ?? String(localized: "新しいスパコン")
         }
     }
 
@@ -145,7 +145,7 @@ struct SettingsView: View {
 // MARK: サイドバー
 
 private struct SidebarRow: View {
-    let title: String
+    let title: LocalizedStringKey
     let symbol: String
     let color: Color
     var body: some View {
@@ -201,9 +201,9 @@ struct IconChip: View {
 
 /// 項目名と、その下の短い説明。
 struct RowLabel: View {
-    let title: String
-    let detail: String
-    init(_ title: String, _ detail: String) { self.title = title; self.detail = detail }
+    let title: LocalizedStringKey
+    let detail: LocalizedStringKey
+    init(_ title: LocalizedStringKey, _ detail: LocalizedStringKey) { self.title = title; self.detail = detail }
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
             Text(title)
@@ -214,8 +214,8 @@ struct RowLabel: View {
 
 /// 節の下の説明。標準では右に寄るので、左に揃える。
 struct SectionNote: View {
-    let text: String
-    init(_ text: String) { self.text = text }
+    let text: LocalizedStringKey
+    init(_ text: LocalizedStringKey) { self.text = text }
     var body: some View {
         Text(text).font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.leading)
             .fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity, alignment: .leading)
@@ -268,7 +268,9 @@ private struct GeneralPane: View {
         Form {
             Section {
                 Picker(selection: Binding(get: { store.config.refreshMinutes }, set: store.setRefreshMinutes)) {
-                    ForEach([5, 15, 30, 60], id: \.self) { Text("\($0)分").tag($0) }
+                    ForEach([5, 15, 30, 60], id: \.self) {
+                        Text(Duration.seconds($0 * 60).formatted(.units(allowed: [.minutes], width: .wide))).tag($0)
+                    }
                 } label: { RowLabel("自動更新の間隔", "VPNにつながったときは、間隔を待たずに更新します。") }
                 Toggle("ログイン時に起動", isOn: $launchAtLogin)
                     .onChange(of: launchAtLogin) { _, on in

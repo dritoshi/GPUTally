@@ -114,7 +114,7 @@ public struct SlurmReport: Codable, Equatable, Sendable {
         case account
         /// account を使っていないスパコンの、全利用者。
         case cluster
-        public var label: String { self == .account ? "account全体" : "クラスタ全体" }
+        public var label: String { self == .account ? String(localized: "account全体") : String(localized: "クラスタ全体") }
     }
 
     /// スパコン側の自分のユーザー名。
@@ -152,12 +152,12 @@ public struct SlurmReport: Codable, Equatable, Sendable {
     /// 「全体」の数字の読み方。補足が要らなければ nil。
     public var note: String? {
         switch visibility {
-        case .visible: return others.totalGPUHours > 0 ? nil : "この期間に、ほかの人はGPUを使っていません。"
-        case .partial: return "ほかの人のジョブを非公開にしているスパコンです。全体には、見えている分だけを含みます。"
+        case .visible: return others.totalGPUHours > 0 ? nil : String(localized: "この期間に、ほかの人はGPUを使っていません。")
+        case .partial: return String(localized: "ほかの人のジョブを非公開にしているスパコンです。全体には、見えている分だけを含みます。")
         case .hidden where hourly != nil:
-            return "ほかの人の分は1時間ごとの集計（sreport）で、直近の分を含みません。"
-        case .hidden: return "ほかの人のジョブを非公開にしているスパコンのため、\(whole.label)は集計できません。"
-        case .unknown: return "ほかの人のジョブは1件も見つかりません。非公開になっている可能性もあります。"
+            return String(localized: "ほかの人の分は1時間ごとの集計（sreport）で、直近の分を含みません。")
+        case .hidden: return String(localized: "ほかの人のジョブを非公開にしているスパコンのため、\(whole.label)は集計できません。")
+        case .unknown: return String(localized: "ほかの人のジョブは1件も見つかりません。非公開になっている可能性もあります。")
         case .unavailable: return nil
         }
     }

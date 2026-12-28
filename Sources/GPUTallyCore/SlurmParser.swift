@@ -5,7 +5,7 @@ public struct GPUCount: Equatable, Sendable {
     public var total: Int
     /// 型番 → 枚数。型番が記録されていない分は `untyped`。
     public var byType: [String: Int]
-    public static let untyped = "型番の記録なし"
+    public static let untyped = "型番の記録なし"  // 訳さない。保存したデータにも入るので、画面に出すときに訳す
 }
 
 public struct SacctJob: Equatable, Sendable {

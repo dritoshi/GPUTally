@@ -15,10 +15,10 @@ public enum Updates {
 
         public var errorDescription: String? {
             switch self {
-            case .status(404): return "公開されたリリースがまだありません"
-            case .status(403), .status(429): return "GitHubの利用回数の制限に達しました。しばらくしてから試してください"
-            case .status(let code): return "GitHubから取得できませんでした（\(code)）"
-            case .unreadable: return "GitHubの応答を読み取れませんでした"
+            case .status(404): return String(localized: "公開されたリリースがまだありません")
+            case .status(403), .status(429): return String(localized: "GitHubの利用回数の制限に達しました。しばらくしてから試してください")
+            case .status(let code): return String(localized: "GitHubから取得できませんでした（\(code)）")
+            case .unreadable: return String(localized: "GitHubの応答を読み取れませんでした")
             }
         }
     }

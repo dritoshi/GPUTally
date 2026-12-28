@@ -4,11 +4,11 @@
 <p align="center"><a href="README.md">English</a> | 日本語</p>
 
 <p align="center">
-  <img src="docs/popover-light.png" width="300" alt="メニューバーから開く画面（ライト）">
-  <img src="docs/popover-dark.png" width="300" alt="メニューバーから開く画面（ダーク）">
+  <img src="docs/popover-light.ja.png" width="300" alt="メニューバーから開く画面（ライト）">
+  <img src="docs/popover-dark.ja.png" width="300" alt="メニューバーから開く画面（ダーク）">
 </p>
 
-SSHでスパコンにログインし、Slurmのコマンドで使用量を取得します。画像の数字と名前は架空のものです。
+SSHでスパコンにログインし、Slurmのコマンドで使用量を取得します。表示はMacの言語に合わせて、日本語か英語になります。画像の数字と名前は架空のものです。
 
 表示する内容:
 
@@ -60,7 +60,7 @@ brew uninstall gputally
 
 ## 使い始める
 
-![設定画面](docs/settings.png)
+![設定画面](docs/settings.ja.png)
 
 ### 接続の準備
 
@@ -105,6 +105,8 @@ accountを選ばずに「所属すべて」にすると、自分の分には、�
 
 設定画面の「表示」で、外観を「システムに合わせる」「ライト」「ダーク」から選べます。スパコンの設定を変えると、画面の下に「保存」と「元に戻す」が出ます。保存するまでは反映されません。
 
+表示する言語はMacの設定に従います。優先する言語の一覧で、日本語と英語のうち先にあるほうを使い、どちらも無ければ英語にします。日付・時刻・数字の書き方は、Macの地域の設定に従います。
+
 設定は `~/Library/Application Support/GPUTally/config.json` に保存されます。
 
 GPUTallyが通信する相手は、設定したスパコン（踏み台を含む）と、新しい版の確認に使うGitHubだけです。GitHubには、使用量や設定を送りません。
@@ -148,7 +150,9 @@ GPU時間 = 割り当てられたGPUの数 × 実行時間。機種による重�
 ./scripts/check.sh
 ```
 
-ビルドとテストを実行します。Xcode本体は不要で、Command Line Toolsだけで動きます。テストは `Tests/Fixtures` の偽の `ssh` とSlurmコマンドを使い、スパコンには接続しません。
+ビルドとテストを実行し、英語の訳がそろっているかも調べます。Xcode本体は不要で、Command Line Toolsだけで動きます。テストは `Tests/Fixtures` の偽の `ssh` とSlurmコマンドを使い、スパコンには接続しません。
+
+画面の文字はソースコードに日本語で書き、英語の訳は `Resources/en.lproj/Localizable.strings` に置きます。
 
 アイコンは `swift scripts/make-icon.swift Resources/AppIcon.icns` で描き直せます。版は `scripts/version.sh` で決めます。
 

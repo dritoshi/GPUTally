@@ -199,7 +199,7 @@ final class Store: ObservableObject {
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
             try encoder.encode(value).write(to: directory.appendingPathComponent(name), options: .atomic)
         } catch {
-            NSLog("GPUTally: %@ を保存できません: %@", name, error.localizedDescription)
+            NSLog("GPUTally: couldn't save %@: %@", name, error.localizedDescription)
         }
     }
 
@@ -210,7 +210,7 @@ final class Store: ObservableObject {
             let backup = url.appendingPathExtension("broken")
             try? FileManager.default.removeItem(at: backup)
             try? FileManager.default.copyItem(at: url, to: backup)
-            NSLog("GPUTally: %@ を読めません: %@", url.path, error.localizedDescription)
+            NSLog("GPUTally: couldn't read %@: %@", url.path, error.localizedDescription)
             return nil
         }
     }

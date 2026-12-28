@@ -23,7 +23,7 @@ public enum FetchError: LocalizedError, Equatable, Sendable {
         case .config(let m), .unreachable(let m), .needsLogin(let m), .hostKey(let m, _), .connection(let m), .remote(let m):
             return m
         case .timeout(let s):
-            return "\(s)秒以内に応答がありませんでした"
+            return String(localized: "\(s)秒以内に応答がありませんでした")
         }
     }
 
@@ -145,13 +145,14 @@ public struct SSHClient: Sendable {
     /// 認証後の接続を裏に残し、アプリはそれを使い回す。
     public func loginScript(host: String) async -> String {
         let options = await controlOptions(host: host).map(RemoteScript.quote).joined(separator: " ")
+        func message(_ key: String.LocalizationValue) -> String { RemoteScript.quote(String(localized: key)) }
         return """
         #!/bin/sh
-        echo "GPUTally: スパコンに接続します"
+        echo \(message("GPUTally: スパコンに接続します"))
         if \(RemoteScript.quote(executable)) -fNM \(options) -o ClearAllForwardings=yes -o ServerAliveInterval=60 -- \(RemoteScript.quote(host)); then
-          echo "接続しました。このウインドウは閉じて構いません。"
+          echo \(message("接続しました。このウインドウは閉じて構いません。"))
         else
-          echo "接続できませんでした。"
+          echo \(message("接続できませんでした。"))
         fi
 
         """
@@ -164,7 +165,7 @@ public struct SSHClient: Sendable {
             lines.first { l in signs.contains { l.localizedCaseInsensitiveContains($0) } }
         }
         if stderr.contains("REMOTE HOST IDENTIFICATION HAS CHANGED") {
-            return .hostKey("ホスト鍵が以前の記録と違います", changed: true)
+            return .hostKey(String(localized: "ホスト鍵が以前の記録と違います"), changed: true)
         }
         if let m = line(["host key is known for", "Host key verification failed"]) { return .hostKey(m, changed: false) }
         if let m = line(["Permission denied", "Too many authentication failures", "No supported authentication methods"]) {
@@ -174,7 +175,7 @@ public struct SSHClient: Sendable {
                          "Network is down", "Host is down"]) {
             return .unreachable(m)
         }
-        return .connection(lines.last ?? "sshが理由を示さずに終了しました")
+        return .connection(lines.last ?? String(localized: "sshが理由を示さずに終了しました"))
     }
 
     static func run(_ path: String, _ args: [String], input: String, timeout: Int,
@@ -209,7 +210,7 @@ public struct SSHClient: Sendable {
 
         let exited = DispatchSemaphore(value: 0)
         p.terminationHandler = { _ in exited.signal() }
-        do { try p.run() } catch { throw FetchError.connection("sshを起動できません: \(error.localizedDescription)") }
+        do { try p.run() } catch { throw FetchError.connection(String(localized: "sshを起動できません: \(error.localizedDescription)")) }
 
         // 出力が多いとパイプが詰まるので、stdout と stderr を並行して読む。
         let out = Box(), err = Box()

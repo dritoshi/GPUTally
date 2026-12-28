@@ -46,14 +46,14 @@ struct AboutPane: View {
             Text("GPUTally").font(.title2.bold())
             Group {
                 if let version = Updater.version {
-                    Text("バージョン \(version)" + (Updater.build.map { "（ビルド \($0)）" } ?? "")).textSelection(.enabled)
+                    Text("バージョン \(version)\(Updater.build.map { String(localized: "（ビルド \($0)）") } ?? "")").textSelection(.enabled)
                 } else {
                     Text("開発版")
                 }
             }
             .font(.body).foregroundStyle(.secondary)
             if let date = Updater.buildDate {
-                Text("\(date.formatted(.dateTime.locale(Format.locale).year().month().day().hour().minute())) にビルド")
+                Text("\(date.formatted(.dateTime.year().month().day().hour().minute())) にビルド")
                     .font(.caption).foregroundStyle(.secondary)
             }
             Text("GPUスパコンの使用量を、メニューバーに。").font(.callout).fontWeight(.regular).padding(.top, 6)
@@ -107,8 +107,8 @@ private struct CommandRow: View {
 }
 
 private struct LinkRow: View {
-    let title: String, symbol: String, url: URL
-    init(_ title: String, symbol: String, path: String?) {
+    let title: LocalizedStringKey, symbol: String, url: URL
+    init(_ title: LocalizedStringKey, symbol: String, path: String?) {
         self.title = title
         self.symbol = symbol
         url = path.map { Updates.repository.appending(path: $0) } ?? Updates.repository

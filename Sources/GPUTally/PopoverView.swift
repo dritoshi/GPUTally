@@ -159,8 +159,8 @@ private struct ClusterView: View {
     private var scope: String {
         let accounts = cluster.accounts.joined(separator: ", ")
         if cluster.kind == .custom { return accounts.isEmpty ? cluster.sshHost : accounts }
-        if store.state(cluster.id).snapshot?.slurm?.whole == .cluster { return "accountを使っていないスパコン" }
-        return accounts.isEmpty ? "所属するaccountすべて" : accounts
+        if store.state(cluster.id).snapshot?.slurm?.whole == .cluster { return String(localized: "accountを使っていないスパコン") }
+        return accounts.isEmpty ? String(localized: "所属するaccountすべて") : accounts
     }
 }
 
@@ -180,7 +180,7 @@ private struct StatusBox: View {
                 } else {
                     Image(systemName: status.symbol).foregroundStyle(status.color)
                 }
-                Text(state.isLoading ? "更新しています…" : status.title).fontWeight(.medium)
+                Text(state.isLoading ? String(localized: "更新しています…") : status.title).fontWeight(.medium)
             }
             // 「3分前」の表示を開いている間も進める。
             TimelineView(.everyMinute) { _ in
@@ -206,14 +206,14 @@ private struct StatusBox: View {
     }
 
     private func times(_ state: ClusterState, _ status: ConnectionStatus) -> String {
-        let last = state.snapshot.map { "最終更新 \(Format.time($0.fetchedAt))（\(Format.ago($0.fetchedAt))）" } ?? "まだ一度も取得できていません"
+        let last = state.snapshot.map { String(localized: "最終更新 \(Format.time($0.fetchedAt))（\(Format.ago($0.fetchedAt))）") } ?? String(localized: "まだ一度も取得できていません")
         let next: String
         switch status {
-        case .offline, .unreachable: next = "つながりしだい自動で更新"
-        case .needsLogin, .hostKey, .config: next = "自動更新は停止中"
-        default: next = store.nextRefresh.map { "次回 \(Format.time($0))" } ?? ""
+        case .offline, .unreachable: next = String(localized: "つながりしだい自動で更新")
+        case .needsLogin, .hostKey, .config: next = String(localized: "自動更新は停止中")
+        default: next = store.nextRefresh.map { String(localized: "次回 \(Format.time($0))") } ?? ""
         }
-        return [last, next].filter { !$0.isEmpty }.joined(separator: "・")
+        return next.isEmpty ? last : String(localized: "\(last)・\(next)")
     }
 }
 
@@ -228,7 +228,7 @@ private struct SlurmHero: View {
         VStack(alignment: .leading, spacing: 8) {
             Text(title).font(.subheadline).foregroundStyle(.secondary)
             HStack(alignment: .top, spacing: 12) {
-                figure("自分", mine)
+                figure(String(localized: "自分"), mine)
                 figure(report.whole.label, report.wholeTotal)
             }
             if let q = cluster.quota(for: snapshot) {
@@ -237,21 +237,21 @@ private struct SlurmHero: View {
                                basis: report.whole.label, legend: hourlyLegend ?? (others > 0 ? Legend() : nil))
                 } else {
                     share
-                    QuotaMeter(quota: q, parts: [(q.used, .mine)], elapsed: snapshot.elapsedFraction, basis: "自分")
+                    QuotaMeter(quota: q, parts: [(q.used, .mine)], elapsed: snapshot.elapsedFraction, basis: String(localized: "自分"))
                 }
             } else {
                 share
             }
             if let note = report.note { caption(note) }
             if cluster.limitGPUHours != nil, cluster.scope == .account, others == nil {
-                caption("\(report.whole.label)がわからないため、上限とは比べていません。")
+                caption(String(localized: "\(report.whole.label)がわからないため、上限とは比べていません。"))
             }
         }
     }
 
     private var title: String {
-        let end = snapshot.periodEnd.map { $0 <= snapshot.fetchedAt ? "（終了）" : "" } ?? ""
-        return "\(Format.period(cluster))GPU時間・\(Format.day(snapshot.periodStart))から\(end)"
+        let end = snapshot.periodEnd.map { $0 <= snapshot.fetchedAt ? String(localized: "（終了）") : "" } ?? ""
+        return String(localized: "\(Format.periodTitle(cluster))・\(Format.day(snapshot.periodStart))から\(end)")
     }
 
     private func figure(_ label: String, _ value: Double?) -> some View {
@@ -321,7 +321,7 @@ private struct QuotaMeter: View {
                   value: Format.percent(quota.fraction))
             legend
             HStack {
-                Text("上限 \(Format.hours(quota.limit)) の \(Format.percent(quota.fraction))\(basis.map { "（\($0)）" } ?? "")")
+                Text("上限 \(Format.hours(quota.limit)) の \(Format.percent(quota.fraction))\(basis.map { String(localized: "（\($0)）") } ?? "")")
                 Spacer()
                 Text(quota.used > quota.limit ? "\(Format.hours(quota.used - quota.limit)) 超過" : "残り \(Format.hours(quota.limit - quota.used))")
             }
@@ -347,7 +347,7 @@ private struct Meter: View {
     let parts: [(fraction: Double, color: Color)]
     var pace: Double?
     var height: CGFloat = 8
-    let label: String
+    let label: LocalizedStringKey
     let value: String
 
     var body: some View {
@@ -393,7 +393,7 @@ private struct Legend: View {
         .font(.caption)
     }
 
-    private func item(_ color: Color, _ name: String, _ share: String?) -> some View {
+    private func item(_ color: Color, _ name: LocalizedStringKey, _ share: String?) -> some View {
         HStack(spacing: 4) {
             Circle().fill(color).frame(width: 8, height: 8)
             Text(name).foregroundStyle(.secondary)
@@ -429,7 +429,7 @@ private struct SlurmDetail: View {
         .frame(maxWidth: .infinity)
     }
 
-    private func heading(_ name: String, _ unit: String) -> some View {
+    private func heading(_ name: LocalizedStringKey, _ unit: LocalizedStringKey) -> some View {
         VStack(alignment: .trailing, spacing: 0) {
             Text(name).font(.caption)
             Text(unit).font(.caption2)
@@ -438,7 +438,7 @@ private struct SlurmDetail: View {
         .frame(maxWidth: .infinity, alignment: .trailing)
     }
 
-    private func row(_ name: String, _ u: SlurmUsage) -> some View {
+    private func row(_ name: LocalizedStringKey, _ u: SlurmUsage) -> some View {
         GridRow {
             Text(name).font(.callout)
             Group {
@@ -479,7 +479,7 @@ private struct SlurmDetail: View {
                 HStack(alignment: .firstTextBaseline) {
                     VStack(alignment: .leading, spacing: 0) {
                         Text(j.name).lineLimit(1).truncationMode(.middle)
-                        Text("\(j.user == report.user ? "自分" : j.user)・\(j.partition)")
+                        Text("\(j.user == report.user ? String(localized: "自分") : j.user)・\(j.partition)")
                             .font(.caption).foregroundStyle(.secondary).lineLimit(1)
                     }
                     Spacer()
@@ -498,8 +498,8 @@ private struct SlurmDetail: View {
 }
 
 private struct SectionTitle: View {
-    let text: String
-    init(_ text: String) { self.text = text }
+    let text: LocalizedStringKey
+    init(_ text: LocalizedStringKey) { self.text = text }
     var body: some View { Text(text).font(.subheadline).foregroundStyle(.secondary) }
 }
 
@@ -512,20 +512,25 @@ private struct Breakdown: View {
         var others: Double
         var total: Double { mine + others }
     }
-    private let title: String
+    private let title: LocalizedStringKey
     private let rows: [Row]
 
-    init(_ title: String, _ report: SlurmReport, _ items: KeyPath<SlurmUsage, [NamedHours]>, pinned: String? = nil) {
+    init(_ title: LocalizedStringKey, _ report: SlurmReport, _ items: KeyPath<SlurmUsage, [NamedHours]>, pinned: String? = nil) {
         self.title = title
         let mine = Dictionary(uniqueKeysWithValues: report.mine[keyPath: items].map { ($0.name, $0.gpuHours) })
         let others = Dictionary(uniqueKeysWithValues: report.others[keyPath: items].map { ($0.name, $0.gpuHours) })
+        func label(_ name: String) -> String {
+            if name == pinned { return String(localized: "自分") }
+            if name == GPUCount.untyped { return String(localized: "型番の記録なし") }
+            return name.isEmpty ? String(localized: "（空欄）") : name
+        }
         let all = report.all[keyPath: items].map {
-            Row(id: $0.name, name: $0.name == pinned ? "自分" : $0.name.isEmpty ? "（空欄）" : $0.name, mine: mine[$0.name] ?? 0, others: others[$0.name] ?? 0)
+            Row(id: $0.name, name: label($0.name), mine: mine[$0.name] ?? 0, others: others[$0.name] ?? 0)
         }
         // 上位5件と、残りの合計。自分の行（pinned）は、順位が低くてもまとめずに出す。
         guard all.count > 6 else { rows = all; return }
         let rest = all.dropFirst(5).filter { $0.id != pinned }
-        rows = all.prefix(5) + all.dropFirst(5).filter { $0.id == pinned } + [Row(id: "|rest", name: "ほか\(rest.count)件", mine: rest.reduce(0) { $0 + $1.mine },
+        rows = all.prefix(5) + all.dropFirst(5).filter { $0.id == pinned } + [Row(id: "|rest", name: String(localized: "ほか\(rest.count)件"), mine: rest.reduce(0) { $0 + $1.mine },
                                     others: rest.reduce(0) { $0 + $1.others })]
     }
 
@@ -624,8 +629,7 @@ private struct UsageChart: View {
             }
             .chartXAxis {
                 AxisMarks(values: labeledDates(data)) { _ in
-                    AxisValueLabel(format: monthly ? .dateTime.month(.defaultDigits).locale(Format.locale)
-                                                   : .dateTime.month(.defaultDigits).day().locale(Format.locale),
+                    AxisValueLabel(format: monthly ? .dateTime.month(.abbreviated) : .dateTime.month(.defaultDigits).day(),
                                    centered: monthly)
                 }
             }
@@ -654,7 +658,6 @@ private struct UsageChart: View {
     }
 
     private func label(_ d: Date) -> String {
-        monthly ? d.formatted(.dateTime.locale(Format.locale).year().month())
-                : d.formatted(.dateTime.locale(Format.locale).month().day().weekday())
+        d.formatted(monthly ? .dateTime.year().month() : .dateTime.month().day().weekday())
     }
 }

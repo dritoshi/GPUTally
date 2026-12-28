@@ -71,9 +71,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         button.title = title
         button.toolTip = cluster.map { c in
             let status = ConnectionStatus(store.state(c.id), isOffline: store.isOffline).title
-            let last = snapshot.map { "最終更新 \(Format.time($0.fetchedAt))" } ?? "未取得"
+            let last = snapshot.map { String(localized: "最終更新 \(Format.time($0.fetchedAt))") } ?? String(localized: "未取得")
             let usage = snapshot?.slurm.map { r in
-                "自分 \(Format.hours(r.mine.totalGPUHours)) / 全体 \(r.wholeTotal.map(Format.hours) ?? "不明") GPU時間"
+                String(localized: "自分 \(Format.hours(r.mine.totalGPUHours)) / 全体 \(r.wholeTotal.map(Format.hours) ?? String(localized: "不明")) GPU時間")
             }
             return [c.displayName, usage, status, last].compactMap { $0 }.joined(separator: "\n")
         } ?? "GPUTally"
@@ -114,12 +114,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             item.submenu = menu
             main.addItem(item)
         }
-        add("GPUTally", [("設定…", #selector(showSettings as () -> Void), ","),
-                       ("GPUTallyを終了", #selector(NSApplication.terminate(_:)), "q")])
-        add("編集", [("取り消す", Selector(("undo:")), "z"), ("やり直す", Selector(("redo:")), "Z"),
-                    ("カット", #selector(NSText.cut(_:)), "x"), ("コピー", #selector(NSText.copy(_:)), "c"),
-                    ("ペースト", #selector(NSText.paste(_:)), "v"), ("すべてを選択", #selector(NSText.selectAll(_:)), "a")])
-        add("ウインドウ", [("閉じる", #selector(NSWindow.performClose(_:)), "w")])
+        add("GPUTally", [(String(localized: "設定…"), #selector(showSettings as () -> Void), ","),
+                       (String(localized: "GPUTallyを終了"), #selector(NSApplication.terminate(_:)), "q")])
+        add(String(localized: "編集"), [(String(localized: "取り消す"), Selector(("undo:")), "z"), (String(localized: "やり直す"), Selector(("redo:")), "Z"),
+                    (String(localized: "カット"), #selector(NSText.cut(_:)), "x"), (String(localized: "コピー"), #selector(NSText.copy(_:)), "c"),
+                    (String(localized: "ペースト"), #selector(NSText.paste(_:)), "v"), (String(localized: "すべてを選択"), #selector(NSText.selectAll(_:)), "a")])
+        add(String(localized: "ウインドウ"), [(String(localized: "閉じる"), #selector(NSWindow.performClose(_:)), "w")])
         NSApp.mainMenu = main
     }
 }

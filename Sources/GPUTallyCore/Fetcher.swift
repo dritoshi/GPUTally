@@ -29,7 +29,7 @@ public struct Fetcher: Sendable {
         let names = s.text.split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }
             .filter { !$0.isEmpty && seen.insert($0).inserted }
         if names.isEmpty { throw FetchError.remote(
-            "所属先が見つかりませんでした。名前がわかれば直接入力してください。accountを使っていないスパコンなら、空のままで構いません") }
+            String(localized: "所属先が見つかりませんでした。名前がわかれば直接入力してください。accountを使っていないスパコンなら、空のままで構いません")) }
         return names
     }
 
@@ -45,12 +45,12 @@ public struct Fetcher: Sendable {
         }
         // 実行中ジョブの経過時間はクラスタ側の時計が基準なので、Mac の時計は使わない。
         guard let epoch = out["now"].flatMap({ TimeInterval($0.text.trimmingCharacters(in: .whitespacesAndNewlines)) }) else {
-            throw FetchError.remote("クラスタの現在時刻を取得できませんでした")
+            throw FetchError.remote(String(localized: "クラスタの現在時刻を取得できませんでした"))
         }
         let clusterNow = Date(timeIntervalSince1970: epoch)
         let me = out["me"]?.text.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         // 名前がわからないと、自分のジョブをほかの人の分としても数えてしまう。
-        guard !me.isEmpty else { throw FetchError.remote("スパコンでの自分のユーザー名を取得できませんでした") }
+        guard !me.isEmpty else { throw FetchError.remote(String(localized: "スパコンでの自分のユーザー名を取得できませんでした")) }
 
         let own = SlurmParser.sacct(sacct.text)
         let myNames = Set(own.jobs.map(\.user)).union([me])
@@ -90,17 +90,17 @@ public struct Fetcher: Sendable {
         var warnings: [String] = []
         if shared == nil { warnings.append(Self.explainShared(whole, noJobs: own.jobs.isEmpty, out: out, err: err, result: r)) }
         let stale = mine.stale + others.stale
-        if stale > 0 { warnings.append("終了時刻が記録されていないのにキューに無いジョブ \(stale) 件を集計から除きました") }
+        if stale > 0 { warnings.append(String(localized: "終了時刻が記録されていないのにキューに無いジョブ \(stale) 件を集計から除きました")) }
         // account 全体の出力には自分の行も含まれるので、足さずに多いほうを出す。
         let unreadable = max(own.unreadable, shared?.unreadable ?? 0)
-        if unreadable > 0 { warnings.append("sacctの \(unreadable) 行を読み取れず、集計に含めていません") }
+        if unreadable > 0 { warnings.append(String(localized: "sacctの \(unreadable) 行を読み取れず、集計に含めていません")) }
         if myQueue == nil {
-            warnings.append("squeueを実行できず、待機中のジョブ数は不明です")
+            warnings.append(String(localized: "squeueを実行できず、待機中のジョブ数は不明です"))
         } else if report.showsAll, othersQueue == nil {
-            warnings.append("ほかの人の待機中のジョブ数は取得できません。全体の待機中は自分の分だけです")
+            warnings.append(String(localized: "ほかの人の待機中のジョブ数は取得できません。全体の待機中は自分の分だけです"))
         }
         if let tres = out["tres"], tres.status == 0, !SlurmParser.tracksGPU(tres.text) {
-            warnings.append("このSlurmはGPUを使用量として記録していないため、GPU時間を計算できません")
+            warnings.append(String(localized: "このSlurmはGPUを使用量として記録していないため、GPU時間を計算できません"))
         }
         return UsageSnapshot(fetchedAt: Date(), periodStart: period.start, periodEnd: period.end,
                              slurm: report, warnings: warnings)
@@ -115,7 +115,7 @@ public struct Fetcher: Sendable {
         guard let usage = CustomParser.parse(s.text, pattern: c.customPattern,
                                              group: c.accounts.first ?? "", unit: c.customUnit) else {
             let head = s.text.trimmingCharacters(in: .whitespacesAndNewlines).prefix(400)
-            throw FetchError.remote("コマンドの出力が正規表現に一致しません。出力:\n\(head)")
+            throw FetchError.remote(String(localized: "コマンドの出力が正規表現に一致しません。出力:\n\(head)"))
         }
         let period = c.period(now: now, calendar: calendar)
         return UsageSnapshot(fetchedAt: Date(), periodStart: period.start, periodEnd: period.end, custom: usage)
@@ -125,27 +125,27 @@ public struct Fetcher: Sendable {
                                       result: CommandResult) -> String {
         guard let s = out["sacct_all"] else {
             // account を使っていないスパコンかどうかは、自分のジョブの account 欄で見分けている。
-            if noJobs { return "所属するaccountが見つからず、期間内に自分のジョブも無いため、全体は集計していません" }
-            return "所属するaccountを取得できないため、自分の分だけを表示しています。設定でaccountを入力してください"
+            if noJobs { return String(localized: "所属するaccountが見つからず、期間内に自分のジョブも無いため、全体は集計していません") }
+            return String(localized: "所属するaccountを取得できないため、自分の分だけを表示しています。設定でaccountを入力してください")
         }
         if s.status == 124 {
-            return "\(whole.label)の取得に\(RemoteScript.sharedTimeout)秒以上かかったため、自分の分だけを表示しています。"
-                + (whole == .account ? "設定でaccountを絞ると取得できることがあります" : "")
+            return String(localized: "\(whole.label)の取得に\(RemoteScript.sharedTimeout)秒以上かかったため、自分の分だけを表示しています。")
+                + (whole == .account ? String(localized: "設定でaccountを絞ると取得できることがあります") : "")
         }
-        return "\(whole.label)を取得できないため、自分の分だけを表示しています。\n"
+        return String(localized: "\(whole.label)を取得できないため、自分の分だけを表示しています。\n")
             + explain(section: "sacct_all", out: out, err: err, result: result)
     }
 
     private static func explain(section: String, out: [String: RemoteScript.Section],
                                 err: [String: RemoteScript.Section], result: CommandResult) -> String {
-        let name = ["custom": "取得コマンド", "accounts": "Slurmのコマンド", "sacct_all": "sacct"][section] ?? section
+        let name = ["custom": String(localized: "取得コマンド"), "accounts": String(localized: "Slurmのコマンド"), "sacct_all": "sacct"][section] ?? section
         let source = out[section] == nil ? result.stderr : (err[section]?.text ?? "")
         let detail = source.split(separator: "\n").map(String.init)
             .filter { !$0.hasPrefix(RemoteScript.marker) && !$0.trimmingCharacters(in: .whitespaces).isEmpty }
             .suffix(3).joined(separator: "\n")
         if out[section]?.status == 127 {
-            return "\(name)が見つかりません。設定の「事前コマンド」で module load などを指定してください。\n\(detail)"
+            return String(localized: "\(name)が見つかりません。設定の「事前コマンド」で module load などを指定してください。\n\(detail)")
         }
-        return "\(name)が失敗しました。\n\(detail)"
+        return String(localized: "\(name)が失敗しました。\n\(detail)")
     }
 }
