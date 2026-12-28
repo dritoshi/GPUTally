@@ -1,0 +1,266 @@
+import Foundation
+import Network
+import Testing
+@testable import GPUTallyCore
+
+private let fixtures = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+    .appendingPathComponent("Fixtures")
+
+private func fetcher(timeout: Int = 30) -> Fetcher {
+    Fetcher(ssh: SSHClient(executable: fixtures.appendingPathComponent("fake-ssh").path, timeout: timeout))
+}
+
+/// 本物の ssh の代わりに手元の bash でスクリプトを実行し、取得から集計までを通す。
+@Suite struct EndToEndTests {
+    @Test func slurm() async throws {
+        let s = try await fetcher().fetch(ClusterConfig(sshHost: "ok"))
+        let r = try #require(s.slurm)
+        #expect(r.user == NSUserName() && r.visibility == .visible && r.note == nil)
+        // 自分だけの集計と、全体の内訳にある自分の行が一致する
+        #expect(r.mine.byUser.map(\.name) == [r.user] && r.all.byUser.count == 8)
+        #expect(r.mine.totalGPUHours > 0 && r.others.totalGPUHours > 0)
+        #expect(!r.others.byUser.contains { $0.name == r.user })
+        #expect(r.mine.running.map(\.id) == ["900001"] && r.all.running.map(\.id) == ["900001", "900002"])
+        #expect(r.mine.runningGPUs == 4 && r.all.runningGPUs == 5)
+        #expect(r.mine.pendingJobs == 1 && r.all.pendingJobs == 3)
+        #expect(r.limits == [SlurmLimit(account: "lab-a", user: "", usedGPUHours: 2850, limitGPUHours: 5000)])
+        #expect(Set(r.all.byGPUType.map(\.name)) == ["a100", "h100"])
+        #expect(s.warnings == [])
+    }
+
+    /// ほかの人のジョブが見えない理由を取り違えない。自分の分はどの場合も同じように取れる。
+    @Test(arguments: [("private", SlurmReport.Visibility.hidden), ("coordinator", .partial), ("solo", .visible),
+                      ("noconfig", .unknown), ("sharedslow", .unavailable), ("noaccounts", .unavailable)])
+    func visibility(host: String, expected: SlurmReport.Visibility) async throws {
+        let s = try await fetcher().fetch(ClusterConfig(sshHost: host))
+        let r = try #require(s.slurm)
+        #expect(r.visibility == expected)
+        #expect(r.mine.runningGPUs == 4 && r.mine.totalGPUHours > 0)
+        #expect((r.others.totalGPUHours > 0) == (host == "coordinator"))
+        #expect(r.showsAll == !["private", "sharedslow", "noaccounts"].contains(host))
+        #expect((r.note == nil) == (expected == .unavailable))
+        #expect(s.warnings.count == (expected == .unavailable ? 1 : 0))
+        if host == "sharedslow" { #expect(s.warnings[0].contains("60秒")) }
+    }
+
+    /// ジョブが非公開でも、課題全体の合計は sreport から出す。
+    @Test func hiddenJobsUseHourlyTotal() async throws {
+        let c = ClusterConfig(sshHost: "private", scope: .account, limitGPUHours: 100_000)
+        let s = try await fetcher().fetch(c)
+        let r = try #require(s.slurm), h = try #require(r.hourly)
+        // 同じ履歴を公開しているスパコンの値と比べる。違うのは、直前の正時より後の実行中ジョブ（自分4GPU、ほか1GPU）だけ
+        let open = try #require(try await fetcher().fetch(ClusterConfig(sshHost: "ok")).slurm)
+        #expect((-0.01...4.01).contains(open.mine.totalGPUHours - h.mine))
+        #expect((-0.01...1.01).contains(open.others.totalGPUHours - h.others))
+        // 全体は「自分の最新の値 + ほかの人」なので、自分より小さくならない
+        #expect(r.othersTotal == h.others && r.wholeTotal == r.mine.totalGPUHours + h.others)
+        #expect(c.quota(for: s)?.used == r.wholeTotal)
+        #expect(r.others.totalGPUHours == 0 && !r.showsAll)
+        #expect(r.note?.contains("sreport") == true && s.warnings == [])
+    }
+
+    /// 合計も非公開、または sreport が失敗するなら、自分の分を全体と偽らない。
+    @Test(arguments: ["privateusage", "noreport"])
+    func hiddenTotal(host: String) async throws {
+        let c = ClusterConfig(sshHost: host, scope: .account, limitGPUHours: 100_000)
+        let s = try await fetcher().fetch(c)
+        let r = try #require(s.slurm)
+        #expect(r.visibility == .hidden && r.hourly == nil && r.wholeTotal == nil && c.quota(for: s) == nil)
+        #expect(r.note?.contains("集計できません") == true && r.mine.totalGPUHours > 0)
+    }
+
+    /// account を使っていないスパコンでは、全利用者を全体とする。
+    @Test func clusterWithoutAccounts() async throws {
+        let s = try await fetcher().fetch(ClusterConfig(sshHost: "noacct"))
+        let r = try #require(s.slurm)
+        let open = try #require(try await fetcher().fetch(ClusterConfig(sshHost: "ok")).slurm)
+        #expect(r.whole == .cluster && open.whole == .account && r.visibility == .visible && s.warnings == [])
+        // 同じ履歴なので、account で絞った場合と同じ合計になる（実行中の5GPUが数秒進む分だけ違う）
+        #expect(abs(r.all.totalGPUHours - open.all.totalGPUHours) < 0.05 && r.all.byUser.count == 8)
+        #expect(r.all.runningGPUs == 5 && r.all.pendingJobs == 3 && r.mine.pendingJobs == 1)
+    }
+
+    /// 非公開なら自分の分だけにして、理由を出す。
+    @Test func clusterWithoutAccountsHidden() async throws {
+        let s = try await fetcher().fetch(ClusterConfig(sshHost: "noacctprivate"))
+        let r = try #require(s.slurm)
+        #expect(r.whole == .cluster && r.visibility == .hidden && r.wholeTotal == nil && r.mine.totalGPUHours > 0)
+        #expect(r.note?.contains("クラスタ全体は集計できません") == true && s.warnings == [])
+    }
+
+    /// account の名前が付いたジョブがあるなら、所属を取得できないだけなので、全利用者を集計しない。
+    @Test func missingAccountsAreNotCluster() async throws {
+        let s = try await fetcher().fetch(ClusterConfig(sshHost: "noaccounts"))
+        #expect(s.slurm?.whole == .account && s.slurm?.wholeTotal == nil && s.warnings.first?.contains("accountを入力") == true)
+    }
+
+    /// ジョブを公開しているスパコンでは sreport を実行しない。
+    @Test func sreportOnlyWhenHidden() async throws {
+        func sections(_ host: String) async throws -> [String: RemoteScript.Section] {
+            let c = ClusterConfig(sshHost: host)
+            let script = RemoteScript.slurm(c, queryStart: at(2026, 4, 1), period: (at(2026, 4, 1), at(2026, 6, 1)), now: at(2026, 12, 29))
+            return RemoteScript.sections(try await fetcher().ssh.run(host: host, script: script).stdout)
+        }
+        #expect(try await sections("ok")["sreport"] == nil)
+        #expect(try await sections("hiddenqueue")["sreport"] == nil)
+        // 終わった期間は、終了日で締めた値になる
+        let closed = try #require(try await sections("private")["sreport"])
+        let total = try #require(SlurmParser.sreport(closed.text, me: [NSUserName()]))
+        let whole = try #require(try await fetcher().fetch(ClusterConfig(sshHost: "private")).slurm?.hourly)
+        #expect(closed.status == 0 && total.all > 0 && total.all < whole.all)
+    }
+
+    /// squeue だけが非公開なら、ほかの人の実行中ジョブを「記録漏れ」として捨てない。
+    @Test func hiddenQueueKeepsRunningJobs() async throws {
+        let s = try await fetcher().fetch(ClusterConfig(sshHost: "hiddenqueue"))
+        #expect(s.slurm?.others.runningGPUs == 1)
+        #expect(s.warnings.count == 1 && s.warnings[0].contains("待機中"))
+    }
+
+    @Test func narrowsToChosenAccount() async throws {
+        let r = try #require(try await fetcher().fetch(ClusterConfig(sshHost: "ok", accounts: ["lab-b"])).slurm)
+        #expect(r.mine.byAccount.map(\.name) == ["lab-b"] && r.all.byAccount.map(\.name) == ["lab-b"])
+    }
+
+    /// PrivateData 以外の設定（パスワードなど）は手元に送らない。
+    @Test func sendsOnlyPrivateData() async throws {
+        let c = ClusterConfig(sshHost: "private")
+        let r = try await fetcher().ssh.run(host: c.sshHost, script: RemoteScript.slurm(c, queryStart: Date(), period: (Date(), nil)))
+        #expect(!r.stdout.contains("secret") && r.stdout.contains("dbd=accounts,jobs"))
+    }
+
+    /// 自分と全体を分ける前の版が保存した使用量は、読めないものとして扱う。
+    @Test func oldCacheIsEmpty() throws {
+        let old = #"{"fetchedAt":0,"periodStart":0,"warnings":[],"slurm":{"totalGPUHours":5}}"#
+        #expect(try JSONDecoder().decode(UsageSnapshot.self, from: Data(old.utf8)).isEmpty)
+    }
+
+    @Test func accountNameIsNotExecuted() async throws {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("gputally-\(UUID())").path
+        _ = try await fetcher().fetch(ClusterConfig(sshHost: "ok", accounts: ["x'; touch \(file); '", "$(touch \(file))"]))
+        #expect(!FileManager.default.fileExists(atPath: file))
+    }
+
+    @Test func accountChoices() async throws {
+        #expect(try await fetcher().accounts(ClusterConfig(sshHost: "ok")) == ["lab-a", "lab-b"])
+        // sacctmgr に出ないときは sshare から読む。使用量の取得も同じ一覧を使う
+        #expect(try await fetcher().accounts(ClusterConfig(sshHost: "noassoc")) == ["lab-b", "lab-c"])
+        #expect(try await fetcher().fetch(ClusterConfig(sshHost: "noassoc")).slurm?.visibility == .visible)
+        // Slurm 以外は、グループ名やコマンドが未入力でも取得できる
+        let groups = try await fetcher().accounts(ClusterConfig(sshHost: "ok", kind: .custom))
+        #expect(groups.contains("staff") && Set(groups).count == groups.count)
+    }
+
+    @Test func accountChoiceErrors() async {
+        func message(_ host: String) async -> String {
+            do { return "\(try await fetcher().accounts(ClusterConfig(sshHost: host)))" } catch { return error.localizedDescription }
+        }
+        #expect(await message("noaccounts").contains("直接入力"))
+        #expect(await message("noslurm").contains("事前コマンド"))
+        #expect(await message("denied").contains("Permission denied"))
+        #expect(await message("-oProxyCommand=x").contains("使えない文字"))
+    }
+
+    @Test func customCommand() async throws {
+        let c = ClusterConfig(sshHost: "ok", kind: .custom, accounts: ["g1"],
+                              customCommand: "echo {group} 25 100", customPattern: #"^{group} (?<used>\d+) (?<limit>\d+)$"#)
+        #expect(try await fetcher().fetch(c).custom?.remaining == 75)
+    }
+
+    @Test func lingeringMasterDoesNotBlock() async throws {
+        let started = Date()
+        let s = try await fetcher().fetch(ClusterConfig(sshHost: "persist"))
+        #expect(s.slurm?.all.runningGPUs == 5)
+        #expect(Date().timeIntervalSince(started) < 10)
+    }
+
+    @Test(arguments: [("ok", "接続しました"), ("denied", "接続できませんでした")])
+    func loginScript(host: String, message: String) async throws {
+        let script = await fetcher().ssh.loginScript(host: host)
+        #expect(try await SSHClient.run("/bin/sh", ["-c", script], input: "", timeout: 10).stdout.contains(message))
+    }
+
+    @Test func errors() async {
+        func error(_ host: String, timeout: Int = 30) async -> FetchError? {
+            do { _ = try await fetcher(timeout: timeout).fetch(ClusterConfig(sshHost: host)); return nil }
+            catch { return error as? FetchError }
+        }
+        if case .needsLogin = await error("denied") {} else { Issue.record("denied") }
+        if case .hostKey(_, changed: false) = await error("newhost") {} else { Issue.record("newhost") }
+        if case .unreachable = await error("down") {} else { Issue.record("down") }
+        #expect(await error("slow", timeout: 1) == .timeout(1))
+        if case .remote(let m) = await error("noslurm") { #expect(m.contains("事前コマンド")) } else { Issue.record("noslurm") }
+    }
+}
+
+/// 本物の ssh が出したメッセージの分類。
+@Suite struct ClassifyTests {
+    @Test(arguments: [
+        "ssh: Could not resolve hostname nonexistent.invalid: nodename nor servname provided, or not known",
+        "ssh: connect to host 192.0.2.1 port 22: Operation timed out",
+        "Connection timed out during banner exchange\nConnection to UNKNOWN port 65535 timed out",
+    ])
+    func unreachable(_ stderr: String) {
+        if case .unreachable = SSHClient.classify(stderr) {} else { Issue.record("\(stderr)") }
+    }
+
+    /// ssh は CRLF と LF の行を混ぜて出す。原因の行だけを取り出せること。
+    @Test func mixedLineEndings() async throws {
+        let r = try await SSHClient.run("/usr/bin/printf", ["no such identity: /x: No such file\\r\\nu@h: Permission denied (publickey).\\r\\n"], input: "", timeout: 5)
+        #expect(SSHClient.classify(r.stderr + r.stdout) == .needsLogin("u@h: Permission denied (publickey)."))
+    }
+
+    @Test func others() {
+        if case .connection = SSHClient.classify("ssh: connect to host 127.0.0.1 port 59999: Connection refused") {} else { Issue.record("refused") }
+        #expect(SSHClient.classify("@ WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED! @\nHost key verification failed.\nu@h: Permission denied")
+                == .hostKey("ホスト鍵が以前の記録と違います", changed: true))
+        // ログイン時の案内文が先に出ても、拒否の行を拾う
+        #expect(SSHClient.classify("Welcome to HPC\nu@h: Permission denied (publickey).") == .needsLogin("u@h: Permission denied (publickey)."))
+    }
+}
+
+@Suite struct DiagnoserTests {
+    private func run(_ host: String, _ reach: Reachability = .reachable) async -> [DiagnosisStep.Kind: DiagnosisStep.Status] {
+        let ssh = SSHClient(executable: fixtures.appendingPathComponent("fake-ssh").path, timeout: 30)
+        var last: [DiagnosisStep] = []
+        for await s in Diagnoser(ssh: ssh, probe: { _ in reach }).run(ClusterConfig(sshHost: host)) { last = s }
+        return Dictionary(uniqueKeysWithValues: last.map { ($0.kind, $0.status) })
+    }
+
+    @Test func passes() async {
+        let r = await run("ok")
+        #expect(r[.config] == .ok && r[.network] == .ok && r[.login] == .ok && r[.usage] == .ok)
+    }
+
+    @Test func stopsAtNetwork() async {
+        let r = await run("down", .unreachable)
+        #expect(r[.network] == .failed && r[.login] == .skipped && r[.usage] == .skipped)
+    }
+
+    @Test func stopsAtLogin() async {
+        let r = await run("denied")
+        #expect(r[.network] == .ok && r[.login] == .failed && r[.usage] == .skipped)
+    }
+
+    @Test func networkTargets() async {
+        let ssh = SSHClient(executable: fixtures.appendingPathComponent("fake-ssh").path)
+        #expect(await ssh.networkTarget(host: "ok") == NetworkTarget(host: "ok.example.org", port: 22, isJump: false))
+        #expect(await ssh.networkTarget(host: "viajump") == NetworkTarget(host: "gate.example.org", port: 2222, isJump: true))
+        #expect(await ssh.networkTarget(host: "viacommand") == nil)
+    }
+
+    /// 手元で待ち受けたポートと、閉じたポートに実際につないでみる。
+    @Test func probesRealPorts() async throws {
+        let listener = try NWListener(using: .tcp, on: .any)
+        listener.newConnectionHandler = { $0.cancel() }
+        await withCheckedContinuation { cont in
+            listener.stateUpdateHandler = { if case .ready = $0 { cont.resume() } }
+            listener.start(queue: .global())
+        }
+        let port = Int(listener.port!.rawValue)
+        #expect(await Reachability.probe(NetworkTarget(host: "127.0.0.1", port: port, isJump: false)) == .reachable)
+        listener.cancel()
+        #expect(await Reachability.probe(NetworkTarget(host: "127.0.0.1", port: 59999, isJump: false)) == .refused)
+        #expect(await Reachability.probe(NetworkTarget(host: "nonexistent.invalid", port: 22, isJump: false), timeout: 3) == .unreachable)
+    }
+}

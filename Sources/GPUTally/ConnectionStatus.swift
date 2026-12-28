@@ -1,0 +1,69 @@
+import GPUTallyCore
+import SwiftUI
+
+/// 取得結果から決まる、いま更新できる状態かどうか。
+enum ConnectionStatus: Equatable {
+    case waiting, live, offline, unreachable, needsLogin, hostKey(changed: Bool), config, failed
+
+    init(_ state: ClusterState, isOffline: Bool) {
+        switch state.error {
+        case nil: self = state.snapshot == nil ? .waiting : .live
+        case .unreachable, .timeout: self = isOffline ? .offline : .unreachable
+        case .needsLogin: self = .needsLogin
+        case .hostKey(_, let changed): self = .hostKey(changed: changed)
+        case .config: self = .config
+        case .connection, .remote: self = isOffline ? .offline : .failed
+        }
+    }
+
+    var title: String {
+        switch self {
+        case .waiting: return "取得を待っています"
+        case .live: return "更新できています"
+        case .offline: return "Macがネットワークにつながっていません"
+        case .unreachable: return "スパコンに届きません"
+        case .needsLogin: return "認証が必要です"
+        case .hostKey(let changed): return changed ? "ホスト鍵が変わっています" : "ホスト鍵の確認が必要です"
+        case .config: return "設定に不備があります"
+        case .failed: return "使用量を取得できません"
+        }
+    }
+
+    var advice: String {
+        switch self {
+        case .waiting, .live: return ""
+        case .offline: return "Wi-Fiなどの接続を確認してください。"
+        case .unreachable: return "VPNが切れている可能性があります。VPNに接続すると自動で更新します。"
+        case .needsLogin: return "鍵がssh-agentに入っているか確認してください。パスワードやワンタイムパスワードが必要なら、ターミナルでログインします。"
+        case .hostKey(let changed):
+            return changed ? "なりすましの可能性もあります。センターからホスト鍵変更の案内が出ていないか確認してください。"
+                           : "初めて接続するホストです。ターミナルでログインし、ホスト鍵を確認してください。"
+        case .config: return "設定画面で内容を直してください。"
+        case .failed: return "接続先か、使用量のコマンドに問題があります。"
+        }
+    }
+
+    var offersLogin: Bool { self == .needsLogin || self == .hostKey(changed: false) }
+
+    var symbol: String {
+        switch self {
+        case .waiting: return "clock"
+        case .live: return "checkmark.circle.fill"
+        case .offline: return "wifi.slash"
+        case .unreachable: return "network.slash"
+        case .needsLogin: return "key.fill"
+        case .hostKey: return "exclamationmark.shield.fill"
+        case .config: return "gearshape.fill"
+        case .failed: return "exclamationmark.triangle.fill"
+        }
+    }
+
+    var color: Color {
+        switch self {
+        case .waiting: return .secondary
+        case .live: return .green
+        case .hostKey(changed: true): return .red
+        default: return .orange
+        }
+    }
+}

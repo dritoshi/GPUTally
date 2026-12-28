@@ -1,0 +1,43 @@
+#!/bin/bash
+# ssh の代わりに、受け取ったスクリプトを手元の bash で実行する。
+# Slurm のコマンドは Fixtures/bin の偽物を使う。
+dir=$(cd "$(dirname "$0")" && pwd)
+for a in "$@"; do
+  case "$a" in
+    -G)
+      printf 'user me\nhostname %s.example.org\nport 22\nidentityfile ~/.ssh/none\n' "${@: -1}"
+      [ "${@: -1}" = viajump ] && printf 'proxyjump me@gate:2222,other\n'
+      [ "${@: -1}" = viacommand ] && printf 'proxycommand nc x 22\n'
+      exit 0 ;;
+    -O) exit 255 ;;
+  esac
+done
+case " $* " in
+  *" denied "*) echo "user@denied: Permission denied (publickey,keyboard-interactive)." >&2; exit 255 ;;
+  *" newhost "*) printf 'No ED25519 host key is known for newhost and you have requested strict checking.\nHost key verification failed.\n' >&2; exit 255 ;;
+  *" down "*) echo "ssh: connect to host down port 22: Operation timed out" >&2; exit 255 ;;
+  *" slow "*) exec sleep 30 ;;
+  *" noslurm "*) export PATH="$dir/bin-date:/usr/bin:/bin" ;;
+  *) export PATH="$dir/bin:/usr/bin:/bin" ;;
+esac
+# sacctmgr で所属を見せていないスパコン。
+case " $* " in *" noassoc "*) export FAKE_NO_ASSOC=1 ;; esac
+case " $* " in *" noaccounts "*) export FAKE_NO_ASSOC=1 FAKE_NO_SHARE=1 ;; esac
+# account を使っていないスパコン。ジョブの account も空欄になる。
+case " $* " in *" noacct "*|*" noacctprivate "*) export FAKE_NO_ASSOC=1 FAKE_NO_SHARE=1 FAKE_BLANK=1 ;; esac
+case " $* " in *" noacctprivate "*) export FAKE_ONLY_MINE=1 FAKE_DBD=jobs FAKE_CTLD=jobs ;; esac
+# ほかの人のジョブの見え方。DBD は sacct、CTLD は squeue に効く PrivateData の値。
+case " $* " in
+  *" private "*) export FAKE_ONLY_MINE=1 FAKE_DBD=accounts,jobs FAKE_CTLD=jobs ;;
+  *" privateusage "*) export FAKE_ONLY_MINE=1 FAKE_DBD=accounts,jobs,usage FAKE_CTLD=jobs ;;
+  *" noreport "*) export FAKE_ONLY_MINE=1 FAKE_DBD=jobs FAKE_CTLD=jobs FAKE_NO_REPORT=1 ;;
+  *" coordinator "*) export FAKE_DBD=jobs ;;
+  *" hiddenqueue "*) export FAKE_CTLD=jobs ;;
+  *" solo "*) export FAKE_ONLY_MINE=1 ;;
+  *" noconfig "*) export FAKE_ONLY_MINE=1 FAKE_NO_CONFIG=1 ;;
+  *" sharedslow "*) export FAKE_SLOW=1 ;;
+esac
+# ControlPersist の常駐プロセスのように、出力先を握ったまま残る。
+case " $* " in *" persist "*) sleep 20 & ;; esac
+echo "*** Welcome to the fake cluster ***"
+exec bash -s

@@ -1,0 +1,4 @@
+#!/bin/bash
+# GNU coreutils の timeout の代わり。時間切れのときと同じ終了コードを返せる。
+[ -n "$FAKE_SLOW" ] && exit 124
+shift; exec "$@"

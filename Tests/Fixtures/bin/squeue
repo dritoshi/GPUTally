@@ -1,0 +1,7 @@
+#!/bin/bash
+me=$(id -un)
+[ "$(printf '%s\n' "$@" | tail -1)" = '%A|%T|%u' ] || { echo "unexpected format" >&2; exit 1; }
+printf "900001|RUNNING|$me\n900010|PENDING|$me\n"
+case " $* " in *" -u "*) exit 0 ;; esac
+case "$FAKE_ONLY_MINE,$FAKE_CTLD" in *1,*|*jobs*) exit 0 ;; esac
+printf '900002|RUNNING|abe\n900011|PENDING|abe\n900012|PENDING|mori\n'

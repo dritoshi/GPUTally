@@ -1,0 +1,9 @@
+#!/bin/bash
+case "$*" in
+  *"show config"*)
+    [ -n "$FAKE_NO_CONFIG" ] && exit 1
+    printf 'Configuration data as of 2026-12-29T00:00:00\nAccountingStoragePass  = secret\nPrivateData            = %s\n' "${FAKE_CTLD:-none}"
+    printf '\nSlurmDBD configuration:\nPidFile                = /x\nPrivateData            = %s\n' "${FAKE_DBD:-none}" ;;
+  *"show tres"*) printf 'cpu|\nmem|\nbilling|\ngres|gpu\ngres|gpu:a100\ngres|gpu:h100\n' ;;
+  *"show assoc"*) [ -n "$FAKE_NO_ASSOC" ] || printf 'lab-a\nlab-b\n' ;;
+esac
