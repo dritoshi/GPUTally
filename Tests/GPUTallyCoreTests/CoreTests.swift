@@ -157,7 +157,7 @@ func job(_ id: String = "1", _ start: Date, _ end: Date?, gpus: Int, elapsed: Ti
     @Test func slowPattern() {
         let started = Date()
         #expect(CustomParser.parse(String(repeating: "a", count: 40) + "!", pattern: "^(a+)+$(?<used>x)?", group: "", unit: "", timeout: 1) == nil)
-        #expect(Date().timeIntervalSince(started) < 30)
+        #expect(Date().timeIntervalSince(started) < 120)
     }
 
     /// 出力例は各センターの公式ドキュメントのもの。

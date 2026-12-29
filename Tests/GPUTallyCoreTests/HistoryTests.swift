@@ -156,8 +156,8 @@ private func rows(_ jobs: [SacctJob]) -> [String] {
             try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
             config = ClusterConfig(sshHost: host, setupCommand: ". '\(dir.path)/env'")
             let fake = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("Fixtures/fake-ssh").path
-            plain = Fetcher(ssh: SSHClient(executable: fake, timeout: 60))
-            keeping = Fetcher(ssh: SSHClient(executable: fake, timeout: 60), history: HistoryFolder(url: dir.appendingPathComponent("history")))
+            plain = Fetcher(ssh: SSHClient(executable: fake))
+            keeping = Fetcher(ssh: SSHClient(executable: fake), history: HistoryFolder(url: dir.appendingPathComponent("history")))
         }
         deinit { try? FileManager.default.removeItem(at: dir) }
 

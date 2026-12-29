@@ -51,6 +51,6 @@ case " $* " in
   *" clock-"*) h=" $* "; h=${h##* clock-}; export FAKE_CLOCK=${h%% *} ;;
 esac
 # ControlPersist の常駐プロセスのように、出力先を握ったまま残る。
-case " $* " in *" persist "*) sleep 70 & ;; esac
+case " $* " in *" persist "*) sleep 150 & ;; esac
 echo "*** Welcome to the fake cluster ***"
 exec bash -s
