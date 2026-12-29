@@ -1,6 +1,13 @@
 <p align="center"><img src="docs/icon.png" width="128" alt=""></p>
 <h1 align="center">GPUTally</h1>
 <p align="center">GPUスパコンの使用量を、macOSのメニューバーに。</p>
+<p align="center">
+  <a href="https://github.com/dritoshi/GPUTally/releases/latest"><img src="https://img.shields.io/github/v/release/dritoshi/GPUTally?style=flat-square&amp;color=0a0a0c" alt="最新のリリース"></a>
+  <a href="https://github.com/dritoshi/GPUTally/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/dritoshi/GPUTally/ci.yml?branch=main&amp;style=flat-square&amp;label=build%20%26%20test" alt="ビルドとテストの結果"></a>
+  <a href="#インストール"><img src="https://img.shields.io/badge/macOS-14%2B-0a0a0c?style=flat-square" alt="macOS 14以降"></a>
+  <a href="https://github.com/dritoshi/homebrew-tap"><img src="https://img.shields.io/badge/brew-dritoshi%2Ftap%2Fgputally-orange?style=flat-square" alt="Homebrew: dritoshi/tap/gputally"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/github/license/dritoshi/GPUTally?style=flat-square&amp;color=6e5aff" alt="ライセンス: MIT"></a>
+</p>
 <p align="center"><a href="README.md">English</a> | 日本語</p>
 
 <p align="center">
@@ -48,7 +55,7 @@ Homebrewを使わない場合は、このレポジトリをクローンして `.
 brew update && brew upgrade gputally
 ```
 
-更新したら、GPUTallyを終了して開き直してください。
+更新したら、もう一度 `gputally` を実行してください。開いたままの古い版は、新しい版を開くと自動で終了します。
 
 ### アンインストール
 
@@ -83,13 +90,13 @@ GPUTallyは手元の `/usr/bin/ssh` をそのまま使います。鍵も `~/.ssh
 
 ### パスワードやワンタイムパスワードが必要なスパコン
 
-「ターミナルでログイン」を押し、ターミナルで認証します。その接続（SSHのControlMaster）が続く間、GPUTallyが使い回して自動更新します。接続の共有を禁止しているセンターでは使わないでください。
+「ターミナルでログイン」を押し、ターミナルで認証します。その接続（SSHのControlMaster）が続く間、GPUTallyが使い回して自動更新します。GPUTallyを終了すると、この接続も切れます。`~/.ssh/config` で `ControlPath` を指定している場合はその接続を使い、終了しても切りません。接続の共有を禁止しているセンターでは使わないでください。
 
 ## 自分とaccount全体
 
 1回の更新で、自分の分とaccountのほかの人の分を両方取得します。設定の「使う数字」は、メニューバーに出す数字と、上限と比べる数字を選ぶものです。
 
-ほかの人のジョブを非公開にしているスパコン（slurmdbdの `PrivateData` に `jobs` がある）では、一般の利用者には自分のジョブしか見えません。その場合は、ほかの人の合計だけを `sreport` から求めます。
+ほかの人のジョブを非公開にしているスパコン（slurmdbdの `PrivateData` に `jobs` がある）では、一般の利用者には自分のジョブしか見えません。その場合は、ほかの人の合計だけを `sreport` から求めます。非公開かどうかを確かめられず、ほかの人のジョブが1件も見つからないときも同じです。
 
 - 「ほかの人」は、`sreport` の課題全体から `sreport` の自分の値を引いたものです。1時間ごとの集計なので、直近の分は入りません。
 - 「account全体」は、`sacct` で数えた最新の自分の分に「ほかの人」を足したものです。`sreport` の課題全体の値とは、自分の直近の分だけ違います。
@@ -111,17 +118,20 @@ accountを選ばずに「所属すべて」にすると、自分の分には、�
 
 GPUTallyが通信する相手は、設定したスパコン（踏み台を含む）と、新しい版の確認に使うGitHubだけです。GitHubには、使用量や設定を送りません。
 
+スパコンから使用量を取得する接続では、`~/.ssh/config` で有効にしていても、ssh-agent・X11・ポートの転送を使いません。
+
 ## 接続状態の見方
 
 | 表示 | 意味 | 自動更新 |
 |---|---|---|
 | 更新できています | 前回の取得に成功 | 設定した間隔で更新 |
 | スパコンに届きません | VPNが切れているなど | つながりしだい再開（1分ごとと、ネットワークが変わったときに確認） |
+| スパコンの応答がありません | 接続はできたが、制限時間内に取得が終わらない | 設定した間隔で再試行 |
 | 認証が必要です | 鍵が使えない、またはパスワードが必要 | 停止。失敗を繰り返して遮断されるのを防ぐため |
 | ホスト鍵の確認が必要です / 変わっています | 初めてのホスト、または鍵が記録と違う | 停止 |
 | 使用量を取得できません | ログインはできたがコマンドが失敗 | 設定した間隔で再試行 |
 
-更新できない間は、メニューバーの表示が薄くなります。
+更新できない間は、メニューバーの表示が薄くなります。スパコンから確認できなかった値は、0ではなく「—」と表示します。
 
 ## 計算方法
 
@@ -131,18 +141,20 @@ GPU時間 = 割り当てられたGPUの数 × 実行時間。機種による重�
 - `sacct -X -D` の全ジョブを、期間の境界で切って合計します。再投入されたジョブは、実行した回ごとに数えます。
 - GPUの数は `AllocTRES` の `gres/gpu` です。GPUを割り当てて使わなかった時間も含みます。
 - MIGなどで分割したGPUは、Slurmの記録どおり1個と数えます。
-- 一時停止していた時間は除きます。
+- 一時停止していた時間は除きます。いつ止まっていたかはわからないので、日別と月別では、実行期間の全体に均等に割り振ります。
 - 終了時刻が無いのに `squeue` にも無いジョブは除き、その件数を画面に出します。
 - 日付の区切りはMacのタイムゾーンです。
 - 「Slurmに設定された上限」は `sshare` の `GrpTRESMins` と `GrpTRESRaw` です。Slurmの設定によっては使用量が時間とともに減衰するため、累積の値とは一致しません。QOSに設定された上限には対応していません。
 
-更新のたびに、期間の初めから今までのジョブを `sacct` で読み直します。accountのジョブ数が多いスパコンでは、設定の「自動更新の間隔」を長めにしてください。account全体の取得に60秒以上かかるときは打ち切り、自分の分だけを表示します。
+更新のたびに、期間の初めから今までのジョブを `sacct` で読み直します。accountのジョブ数が多いスパコンでは、設定の「自動更新の間隔」を長めにしてください。account全体の取得に60秒以上かかるときは打ち切り、自分の分だけを表示します。すべての取得を合わせて100秒を超えたときは、スパコン側で動いているコマンドも止めます。
 
-スパコン側で実行するのは `sacct` `squeue` `sshare` `sreport` `sacctmgr show` `date` `id` だけで、何も書き込みません。
+スパコン側で実行するSlurmのコマンドは、`sacct` `squeue` `sshare` `sreport` `sacctmgr show` だけです。ほかに使うのは `date` `id` `awk` など標準のコマンドで、何も書き込みません。
 
 ## Slurm以外のスパコン
 
 設定の「取得方法」で「その他」を選ぶと、任意のコマンドの出力から正規表現で数値を読み取れます。グループ名は「一覧を取得」を押すと、自分が所属するUnixグループから選べます。ABCI 3.0（`show_point`）とTSUBAME4.0（`t4-user-info group point`）のプリセットがあります。どちらも公式ドキュメントの出力例に合わせたもので、実機では確認していません。
+
+「取得コマンド」と「事前コマンド」は、スパコン側で自分の権限のまま実行されます。人から受け取ったコマンドは、内容を確かめてから入力してください。
 
 ## 開発
 
@@ -150,7 +162,7 @@ GPU時間 = 割り当てられたGPUの数 × 実行時間。機種による重�
 ./scripts/check.sh
 ```
 
-ビルドとテストを実行し、英語の訳がそろっているかも調べます。Xcode本体は不要で、Command Line Toolsだけで動きます。テストは `Tests/Fixtures` の偽の `ssh` とSlurmコマンドを使い、スパコンには接続しません。
+ビルドとテストを実行し、英語の訳がそろっているかも調べます。Xcode本体は不要で、Command Line Toolsだけで動きます。テストは `Tests/Fixtures` の偽の `ssh` とSlurmコマンドを使い、スパコンには接続しません。`main` へのpushとプルリクエストのたびに、GitHub Actionsでも同じ検査を実行します。
 
 画面の文字はソースコードに日本語で書き、英語の訳は `Resources/en.lproj/Localizable.strings` に置きます。
 

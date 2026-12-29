@@ -1,6 +1,13 @@
 <p align="center"><img src="docs/icon.png" width="128" alt=""></p>
 <h1 align="center">GPUTally</h1>
 <p align="center">Your GPU supercomputer usage, in the macOS menu bar.</p>
+<p align="center">
+  <a href="https://github.com/dritoshi/GPUTally/releases/latest"><img src="https://img.shields.io/github/v/release/dritoshi/GPUTally?style=flat-square&amp;color=0a0a0c" alt="Latest release"></a>
+  <a href="https://github.com/dritoshi/GPUTally/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/dritoshi/GPUTally/ci.yml?branch=main&amp;style=flat-square&amp;label=build%20%26%20test" alt="Build and test status"></a>
+  <a href="#install"><img src="https://img.shields.io/badge/macOS-14%2B-0a0a0c?style=flat-square" alt="macOS 14 or later"></a>
+  <a href="https://github.com/dritoshi/homebrew-tap"><img src="https://img.shields.io/badge/brew-dritoshi%2Ftap%2Fgputally-orange?style=flat-square" alt="Homebrew: dritoshi/tap/gputally"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/github/license/dritoshi/GPUTally?style=flat-square&amp;color=6e5aff" alt="License: MIT"></a>
+</p>
 <p align="center">English | <a href="README.ja.md">日本語</a></p>
 
 <p align="center">
@@ -48,7 +55,7 @@ Settings → About shows whether a new version is available. The daily automatic
 brew update && brew upgrade gputally
 ```
 
-Quit GPUTally and open it again after upgrading.
+After upgrading, run `gputally` again. If the old version is still open, it quits when the new one starts.
 
 ### Uninstall
 
@@ -81,13 +88,13 @@ If you use another ssh-agent such as 1Password's, set it with `IdentityAgent` in
 
 ### Clusters that need a password or one-time code
 
-Press Log In with Terminal and authenticate there. GPUTally reuses that connection (SSH ControlMaster) for as long as it lasts. Don't use this if your center forbids connection sharing.
+Press Log In with Terminal and authenticate there. GPUTally reuses that connection (SSH ControlMaster) for as long as it lasts, and closes it when you quit. If you set `ControlPath` in `~/.ssh/config`, GPUTally uses that connection instead and leaves it open. Don't use this if your center forbids connection sharing.
 
 ## Your usage and the whole account
 
 Every update fetches both your usage and that of the other people in the account. The Usage to show setting only chooses which of the two appears in the menu bar and is compared with the limit.
 
-Some clusters hide other people's jobs (`PrivateData` in slurmdbd includes `jobs`), so regular users see only their own. GPUTally then gets the total for everyone else from `sreport`:
+Some clusters hide other people's jobs (`PrivateData` in slurmdbd includes `jobs`), so regular users see only their own. GPUTally then gets the total for everyone else from `sreport`. It does the same when it finds no jobs from other people and can't tell whether they're hidden.
 
 - "Others" is the account total from `sreport` minus your own usage from `sreport`. These are hourly rollups, so the most recent usage isn't included.
 - "Account total" is your latest usage from `sacct` plus "others". It differs from the `sreport` account total only by your own most recent usage.
@@ -109,17 +116,20 @@ Settings are stored in `~/Library/Application Support/GPUTally/config.json`.
 
 GPUTally talks only to the clusters you set up (including jump hosts) and to GitHub, where it checks for new versions. It never sends your usage or settings to GitHub.
 
+When it fetches usage from a cluster, it doesn't use ssh-agent, X11, or port forwarding, even if your `~/.ssh/config` turns them on.
+
 ## Connection status
 
 | Status | Meaning | Automatic updates |
 |---|---|---|
 | Up to date | The last update succeeded | At the interval you set |
 | Can't reach the cluster | The VPN is down, for example | Resume once it's reachable (checked every minute and when the network changes) |
+| The cluster isn't responding | Connected, but the update didn't finish within the time limit | Retry at the interval you set |
 | Login required | The key can't be used, or a password is needed | Stopped, so repeated failures don't get you blocked |
 | Host key needs to be verified / has changed | New host, or its key differs from the saved one | Stopped |
 | Couldn't get your usage | Login worked, but a command failed | Retry at the interval you set |
 
-The menu bar item is dimmed while the data can't be updated.
+The menu bar item is dimmed while the data can't be updated. A value that couldn't be read from the cluster is shown as "—", not 0.
 
 ## How usage is calculated
 
@@ -129,18 +139,20 @@ GPU hours = allocated GPUs × elapsed time. There is no weighting by GPU model, 
 - All jobs from `sacct -X -D` are clipped to the period and added up. Requeued jobs count once per run.
 - The number of GPUs is `gres/gpu` in `AllocTRES`. Time when a GPU was allocated but idle is included.
 - A partitioned GPU (MIG, for example) counts as one, as Slurm records it.
-- Suspended time is excluded.
+- Suspended time is excluded. Slurm doesn't report when a job was suspended, so daily and monthly figures spread it evenly over the job's run.
 - Jobs with no end time that are also missing from `squeue` are skipped, and the app shows how many.
 - Days follow your Mac's time zone.
 - The limit set in Slurm comes from `GrpTRESMins` and `GrpTRESRaw` in `sshare`. Depending on the configuration, that usage decays over time and won't match the cumulative value. QOS limits aren't supported.
 
-Each update reads every job since the start of the period again. If your account runs many jobs, choose a longer refresh interval. If fetching the whole account takes 60 seconds or more, GPUTally stops and shows only your usage.
+Each update reads every job since the start of the period again. If your account runs many jobs, choose a longer refresh interval. If fetching the whole account takes 60 seconds or more, GPUTally stops and shows only your usage. If the whole update takes more than 100 seconds, it also stops the commands still running on the cluster.
 
-The only commands it runs on the cluster are `sacct`, `squeue`, `sshare`, `sreport`, `sacctmgr show`, `date`, and `id`. It writes nothing there.
+The only Slurm commands it runs are `sacct`, `squeue`, `sshare`, `sreport`, and `sacctmgr show`. The rest are standard tools such as `date`, `id`, and `awk`. It writes nothing on the cluster.
 
 ## Clusters without Slurm
 
 Set Source to Other (custom command) to run any command and read numbers from its output with a regular expression. There are presets for ABCI 3.0 (`show_point`) and TSUBAME4.0 (`t4-user-info group point`). Both follow the sample output in the official documentation and haven't been tested on the real systems.
+
+The usage command and the setup command run on the cluster with your own permissions. If someone gives you a command, check what it does before you enter it.
 
 ## Development
 
@@ -148,7 +160,7 @@ Set Source to Other (custom command) to run any command and read numbers from it
 ./scripts/check.sh
 ```
 
-This builds the app, runs the tests, and checks that every piece of text has an English translation. You need only the Command Line Tools, not Xcode. The tests use a fake `ssh` and fake Slurm commands from `Tests/Fixtures` and never connect to a cluster.
+This builds the app, runs the tests, and checks that every piece of text has an English translation. You need only the Command Line Tools, not Xcode. The tests use a fake `ssh` and fake Slurm commands from `Tests/Fixtures` and never connect to a cluster. GitHub Actions runs the same checks on every push to `main` and on every pull request.
 
 Text in the source code is Japanese, and the English is in `Resources/en.lproj/Localizable.strings`.
 
