@@ -97,7 +97,10 @@ private func fetcher(timeout: Int = 60, outputLimit: Int = 256 << 20) -> Fetcher
     /// 応答しないコマンドがあっても、それまでに取れた自分の分は表示する。
     @Test func hangingCommandKeepsMine() async throws {
         let id = "lab-\(Int.random(in: 100_000...999_999))"
-        let s = try await fetcher(timeout: 28).fetch(ClusterConfig(sshHost: "hang", accounts: ["lab-a", id]))
+        let c = ClusterConfig(sshHost: "hang", accounts: ["lab-a", id])
+        let s: UsageSnapshot
+        // 遅い Mac では自分の分も短い制限時間に間に合わないことがあるので、そのときだけ長くしてやり直す。
+        do { s = try await fetcher(timeout: 28).fetch(c) } catch FetchError.remote(let m) where m.contains("制限時間") { s = try await fetcher(timeout: 70).fetch(c) }
         #expect(s.slurm?.visibility == .unavailable && s.slurm!.mine.totalGPUHours > 0 && s.slurm?.wholeTotal == nil)
         #expect(s.warnings.count == 1 && s.warnings[0].contains("制限時間"))
         #expect(try await SSHClient.run("/usr/bin/pgrep", ["-f", id], input: "", timeout: 30).stdout == "")

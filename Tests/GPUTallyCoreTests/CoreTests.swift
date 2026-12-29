@@ -277,10 +277,12 @@ func job(_ id: String = "1", _ start: Date, _ end: Date?, gpus: Int, elapsed: Ti
 
     /// 期間の始まりがどれだけ前でも、区間の探し方で値が変わらず、時間もかからない。
     @Test func longPeriod() {
-        let a = Aggregator(calendar: tokyo, now: now, periodStart: at(1, 1, 1), dailyDays: 30), started = Date()
+        let a = Aggregator(calendar: tokyo, now: now, periodStart: at(1, 1, 1), dailyDays: 30)
+        // ほかのテストと同時に動くので、待ち時間を含まない、このスレッドの計算時間で測る。
+        let started = clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID)
         let u = a.aggregate(jobs: (0..<20_000).map { job("\($0)", at(2026, 11, 30, 20), at(2026, 12, 1, 4), gpus: 1) }, queue: []).usage
         #expect(u.monthly.suffix(2).map(\.gpuHours) == [80_000, 80_000])
-        #expect(Date().timeIntervalSince(started) < 5)
+        #expect(clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID) - started < 5_000_000_000)
     }
 
     @Test func excludesSuspendedTime() {

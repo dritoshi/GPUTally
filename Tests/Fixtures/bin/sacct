@@ -9,7 +9,7 @@ since = time.mktime(time.strptime(args[args.index("-S") + 1], "%Y-%m-%dT%H:%M:%S
 me = getpass.getuser()
 sep = next((a.split("=", 1)[1] for a in args if a.startswith("--delimiter=")), "|")
 # 応答が返ってこない slurmdbd。自分の分だけは返る。
-if os.environ.get("FAKE_HANG") and "-a" in args: time.sleep(60)
+if os.environ.get("FAKE_HANG") and "-a" in args: time.sleep(90)
 opt = lambda k: args[args.index(k) + 1].split(",") if k in args else None
 only = opt("-u") or ([me] if os.environ.get("FAKE_ONLY_MINE") else None)
 accounts = opt("-A")

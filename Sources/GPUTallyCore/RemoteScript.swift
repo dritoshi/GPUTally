@@ -63,7 +63,7 @@ public struct RemoteScript: Sendable {
         elif sacct -X -D -P -n -S "$SINCE" "$@" -o Account | awk 'NF { n = 1 } END { exit !(NR && !n) }'; then WHOLE=cluster
         fi
         # --foreground が無いと、timeout は別のプロセスグループに分かれ、全体の時間切れで一緒に止められない。
-        LIMIT=; timeout --foreground 1 true 2>/dev/null && LIMIT="timeout --foreground"
+        LIMIT=; timeout --foreground 10 true 2>/dev/null && LIMIT="timeout --foreground"
         PRIVATE=$(private_data)
         run now date +%s
         run me echo "$ME"
