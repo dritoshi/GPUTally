@@ -1,3 +1,3 @@
 # アプリの版。リリースのたびに両方を上げる。
-version=0.2.2
-build=4
+version=0.2.3
+build=5
