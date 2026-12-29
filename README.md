@@ -144,7 +144,7 @@ GPU hours = allocated GPUs × elapsed time. There is no weighting by GPU model, 
 - Days follow your Mac's time zone.
 - The limit set in Slurm comes from `GrpTRESMins` and `GrpTRESRaw` in `sshare`. Depending on the configuration, that usage decays over time and won't match the cumulative value. QOS limits aren't supported.
 
-Each update reads every job since the start of the period again. If your account runs many jobs, choose a longer refresh interval. If fetching the whole account takes 60 seconds or more, GPUTally stops and shows only your usage. If the whole update takes more than 100 seconds, it also stops the commands still running on the cluster.
+Each update reads every job since the start of the period again, over a compressed connection. If your account runs many jobs, choose a longer refresh interval. If fetching the whole account takes 60 seconds or more, GPUTally stops and shows only your usage. If the whole update takes more than 100 seconds, it also stops the commands still running on the cluster.
 
 The only Slurm commands it runs are `sacct`, `squeue`, `sshare`, `sreport`, and `sacctmgr show`. The rest are standard tools such as `date`, `id`, and `awk`. It writes nothing on the cluster.
 

@@ -128,15 +128,15 @@ func job(_ id: String = "1", _ start: Date, _ end: Date?, gpus: Int, elapsed: Ti
         #expect(SlurmParser.sreport("lab||gres/gpu|3600\nlab|bob|gres/gpu|nan", me: ["me"]) == nil)
     }
 
-    @Test func sectionsIgnoreLoginMessages() {
+    @Test func sectionsIgnoreLoginMessages() throws {
         let script = RemoteScript.custom(ClusterConfig(), limit: 1), m = script.marker
-        let s = script.sections("Welcome!\n\(m) begin a\nx\n\n\(m) end a 0\nnoise\n\(m) begin b\ncut")
+        let s = try script.sections("Welcome!\n\(m) begin a\nx\n\n\(m) end a 0\nnoise\n\(m) begin b\ncut")
         #expect(s["a"]?.status == 0)
         #expect(s["a"]?.text.contains("x") == true)
         #expect(s["b"] == RemoteScript.Section())
-        #expect(script.sections("\(m) begin a\nx\n\(m) timeout\n")["a"]?.status == 124)
+        #expect(try script.sections("\(m) begin a\nx\n\(m) timeout\n")["a"]?.status == 124)
         // 前の回の目印は通用しない
-        #expect(RemoteScript.custom(ClusterConfig(), limit: 1).sections("\(m) begin a\nx\n\(m) end a 0").isEmpty)
+        #expect(try RemoteScript.custom(ClusterConfig(), limit: 1).sections("\(m) begin a\nx\n\(m) end a 0").isEmpty)
     }
 
     /// 端末に貼り付けてもらうコマンドで、記号が働かないようにする。

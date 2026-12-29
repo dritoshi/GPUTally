@@ -27,6 +27,8 @@ public enum FetchError: LocalizedError, Equatable, Sendable {
         }
     }
 
+    static var tooMuchOutput: FetchError { .remote(String(localized: "スパコンからの出力が多すぎるため、読み取りを中止しました")) }
+
     /// 本人が操作するまで、自動で再試行しても直らないもの。
     public var needsUser: Bool {
         switch self {
@@ -122,6 +124,7 @@ public struct SSHClient: Sendable {
         let args = await controlOptions(host: host) + [
             "-T",
             "-a", "-x",  // 手元の ssh-agent と画面を、無人の間にスパコン側から使わせない
+            "-C",
             "-o", "BatchMode=yes",  // パスワードを尋ねて止まらないようにする
             "-o", "ConnectTimeout=\(Self.connectTimeout)",
             // ログイン済みの接続は使うが、自分は共有元にならない。共有元になると、時間切れで終了したときに、
@@ -151,6 +154,7 @@ public struct SSHClient: Sendable {
 
     /// パスワードやワンタイムパスワードを端末で入力してもらうためのスクリプト。
     /// 認証後の接続を裏に残し、アプリはそれを使い回す。すでに残っていれば、増やさずにそれを使う。
+    /// ssh で圧縮するかどうかは、この接続を始めるときに決まる。
     public func loginScript(host: String) async -> String {
         let options = await controlOptions(host: host).map(RemoteScript.quote).joined(separator: " ")
         let ssh = RemoteScript.quote(executable), target = "-- " + RemoteScript.quote(host)
@@ -159,7 +163,7 @@ public struct SSHClient: Sendable {
         #!/bin/sh
         echo \(message("GPUTally: スパコンに接続します"))
         if \(ssh) \(options) -O check \(target) 2>/dev/null ||
-          \(ssh) -fNM \(options) -o ClearAllForwardings=yes -o ServerAliveInterval=60 \(target); then
+          \(ssh) -fNMC \(options) -o ClearAllForwardings=yes -o ServerAliveInterval=60 \(target); then
           echo \(message("接続しました。このウインドウは閉じて構いません。"))
         else
           echo \(message("接続できませんでした。"))
@@ -338,7 +342,7 @@ public struct SSHClient: Sendable {
         switch child.stopped {
         case .cancelled: throw CancellationError()
         case .timedOut: throw FetchError.timeout(timeout)
-        case .tooMuchOutput: throw FetchError.remote(String(localized: "スパコンからの出力が多すぎるため、読み取りを中止しました"))
+        case .tooMuchOutput: throw FetchError.tooMuchOutput
         case nil: break
         }
         return CommandResult(status: child.status, stdout: out.text, stderr: err.text)

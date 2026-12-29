@@ -1,4 +1,5 @@
 #!/bin/bash
-# GNU coreutils の timeout の代わり。時間切れのときと同じ終了コードを返せる。
-[ -n "$FAKE_SLOW" ] && exit 124
-shift; exec "$@"
+# 本物は --foreground が無いと別のプロセスグループに分かれ、まとめて止められなくなる。
+[ "$1" = --foreground ] || exit 125
+[ -n "$FAKE_SLOW" ] && [ "$3" != true ] && exit 124
+shift 2; exec "$@"

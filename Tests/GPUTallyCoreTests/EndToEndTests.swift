@@ -96,9 +96,11 @@ private func fetcher(timeout: Int = 60, outputLimit: Int = 256 << 20) -> Fetcher
 
     /// 応答しないコマンドがあっても、それまでに取れた自分の分は表示する。
     @Test func hangingCommandKeepsMine() async throws {
-        let s = try await fetcher(timeout: 28).fetch(ClusterConfig(sshHost: "hang"))
+        let id = "lab-\(Int.random(in: 100_000...999_999))"
+        let s = try await fetcher(timeout: 28).fetch(ClusterConfig(sshHost: "hang", accounts: ["lab-a", id]))
         #expect(s.slurm?.visibility == .unavailable && s.slurm!.mine.totalGPUHours > 0 && s.slurm?.wholeTotal == nil)
         #expect(s.warnings.count == 1 && s.warnings[0].contains("制限時間"))
+        #expect(try await SSHClient.run("/usr/bin/pgrep", ["-f", id], input: "", timeout: 30).stdout == "")
     }
 
     /// 時間切れになったら、スパコン側で動いているコマンドを、中で起動したものまで止める。
@@ -109,6 +111,14 @@ private func fetcher(timeout: Int = 60, outputLimit: Int = 256 << 20) -> Fetcher
         let c = ClusterConfig(sshHost: "ok", kind: .custom, setupCommand: fill(setup), customCommand: fill(command), customPattern: "(?<used>.)")
         do { _ = try await fetcher(timeout: 22).fetch(c); Issue.record("止まらなかった") } catch FetchError.remote(let m) { #expect(m.contains("制限時間")) }
         #expect(try await SSHClient.run("/usr/bin/pgrep", ["-f", "sleep \(id)"], input: "", timeout: 30).stdout == "")
+    }
+
+    /// 圧縮し、転送を止め、共有元にならない。相手の名前は、必ず指定の終わり（--）の後に置く。
+    @Test func sshOptions() async throws {
+        let args = try await SSHClient(executable: "/bin/echo").run(host: "host", script: "").stdout
+        for option in [" -C ", " -a -x ", "ControlMaster=no", "ClearAllForwardings=yes"] { #expect(args.contains(option)) }
+        #expect(args.hasSuffix("-- host bash -l -s\n"))
+        #expect(await fetcher().ssh.loginScript(host: "ok").contains(" -fNMC "))
     }
 
     @Test func floodIsCut() async {
@@ -175,7 +185,7 @@ private func fetcher(timeout: Int = 60, outputLimit: Int = 256 << 20) -> Fetcher
         func sections(_ host: String) async throws -> [String: RemoteScript.Section] {
             let c = ClusterConfig(sshHost: host)
             let script = RemoteScript.slurm(c, queryStart: at(2026, 4, 1), period: (at(2026, 4, 1), at(2026, 6, 1)), now: at(2026, 12, 29), limit: 60).script
-            return script.sections(try await fetcher().ssh.run(host: host, script: script.text).stdout)
+            return try script.sections(try await fetcher().ssh.run(host: host, script: script.text).stdout)
         }
         #expect(try await sections("ok")["sreport"] == nil)
         #expect(try await sections("hiddenqueue")["sreport"] == nil)
@@ -257,6 +267,33 @@ private func fetcher(timeout: Int = 60, outputLimit: Int = 256 << 20) -> Fetcher
         }
         let plain = ClusterConfig(sshHost: "ok", kind: .custom, accounts: ["lab-1"], customCommand: "echo \(use)=5", customPattern: #"^x?{group}=(?<used>\d+)$"#)
         #expect(try await fetcher().fetch(plain).custom?.used == 5)
+    }
+
+    /// ジョブの一覧は圧縮して送る。gzip が無いスパコンでは、そのまま送り、結果は変わらない。
+    @Test func jobsArePacked() async throws {
+        let noGzip = #"command() { [ "$2" = gzip ] && return 1; builtin command "$@"; }"#
+        var totals: [Double] = []
+        for (setup, name) in [("", "sacct.gz"), (noGzip, "sacct")] {
+            let c = ClusterConfig(sshHost: "ok", setupCommand: setup)
+            let script = RemoteScript.slurm(c, queryStart: at(2026, 4, 1), period: (at(2026, 4, 1), nil), limit: 60).script
+            let raw = try await fetcher().ssh.run(host: "ok", script: script.text).stdout
+            #expect(raw.contains(" begin \(name)\n") && raw.contains(" begin \(name.replacingOccurrences(of: "sacct", with: "sacct_all"))\n"))
+            totals.append(try #require(try await fetcher().fetch(c).slurm).all.totalGPUHours)
+        }
+        #expect(abs(totals[0] - totals[1]) < 0.05 && totals[0] > 0)
+    }
+
+    @Test func unpack() async throws {
+        func pack(_ command: String) async throws -> String { try await SSHClient.run("/bin/bash", ["-c", "\(command) | gzip -c | base64"], input: "", timeout: 30, outputLimit: 4 << 20).stdout }
+        let row = try await pack("printf '名前|1\\n'"), none = try await pack("true")
+        #expect(try RemoteScript.unpack(row) == "名前|1\n")
+        #expect(try RemoteScript.unpack(none) == "")
+        // 1MB になるもの。途中で切れたら使わず、上限を超えたら打ち切る
+        let zeros = try await pack("head -c 1048576 /dev/zero | tr '\\0' x")
+        #expect(zeros.utf8.count < 5000)
+        #expect(try RemoteScript.unpack(zeros)?.utf8.count == 1 << 20)
+        for cut in ["", "abc", "あ", String(zeros.prefix(zeros.count / 2))] { #expect(try RemoteScript.unpack(cut) == nil) }
+        #expect(throws: FetchError.self) { try RemoteScript.unpack(zeros, limit: 1 << 19) }
     }
 
     /// 大きな入力と出力が同時に流れても、詰まらず、欠けない。

@@ -1,3 +1,4 @@
+import Compression
 import Foundation
 
 /// リモートで実行するスクリプトと、その出力の切り分け方。
@@ -61,7 +62,8 @@ public struct RemoteScript: Sendable {
         if [ -n "$ACCT" ]; then WHOLE=account; ALL=(-A "$ACCT")
         elif sacct -X -D -P -n -S "$SINCE" "$@" -o Account | awk 'NF { n = 1 } END { exit !(NR && !n) }'; then WHOLE=cluster
         fi
-        LIMIT=; command -v timeout >/dev/null && LIMIT=timeout
+        # --foreground が無いと、timeout は別のプロセスグループに分かれ、全体の時間切れで一緒に止められない。
+        LIMIT=; timeout --foreground 1 true 2>/dev/null && LIMIT="timeout --foreground"
         PRIVATE=$(private_data)
         run now date +%s
         run me echo "$ME"
@@ -71,8 +73,9 @@ public struct RemoteScript: Sendable {
         run squeue squeue -h -r "$@" -o '%A|%T|%u'
         [ -z "$WHOLE" ] || run squeue_all squeue -h -r "${ALL[@]}" -o '%A|%T|%u'
         run sshare sshare -P -n -o Account,User,GrpTRESMins,GrpTRESRaw
-        run sacct sacct -X -D -P -n --delimiter=\(delimiters.mine) -S "$SINCE" "$@" -o \(SlurmParser.sacctFields)
-        [ -z "$WHOLE" ] || run sacct_all ${LIMIT:+$LIMIT \(sharedTimeout)} sacct -X -D -P -n --delimiter=\(delimiters.all) -S "$SINCE" -a "${ALL[@]}" -o \(SlurmParser.sacctFields)
+        \(packed)
+        run sacct$GZ $PACK sacct -X -D -P -n --delimiter=\(delimiters.mine) -S "$SINCE" "$@" -o \(SlurmParser.sacctFields)
+        [ -z "$WHOLE" ] || run sacct_all$GZ $PACK ${LIMIT:+$LIMIT \(sharedTimeout)} sacct -X -D -P -n --delimiter=\(delimiters.all) -S "$SINCE" -a "${ALL[@]}" -o \(SlurmParser.sacctFields)
         # ほかの人のジョブが非公開か、公開かどうかを確かめられないスパコンだけ、合計を sreport から読む。
         DBD=$(echo "$PRIVATE" | sed -n 's/^dbd=//p')
         case "$ACCT,${DBD:-jobs}," in
@@ -83,6 +86,14 @@ public struct RemoteScript: Sendable {
         """)
         return (script, delimiters)
     }
+
+    /// ジョブの一覧は数十MBになることがあるので、圧縮して送る。ssh の圧縮だけでは、6割ほどまでしか縮まない。
+    /// 名前の末尾の .gz が、圧縮してあることを示す。gzip が無いスパコンでは、そのまま送る。
+    private static let packed = """
+        packed() ( set -o pipefail; "$@" | gzip -c | base64 )
+        PACK=; GZ=
+        if command -v gzip >/dev/null && command -v base64 >/dev/null; then PACK=packed; GZ=.gz; fi
+        """
 
     /// 前半に slurm.conf、「SlurmDBD configuration」の後に slurmdbd の設定が出る。
     /// ほかの設定は手元に送らず、PrivateData の行だけを取り出す。
@@ -132,10 +143,10 @@ public struct RemoteScript: Sendable {
         return RemoteScript(text: """
         run() {
           _name=$1; shift
-          printf '\\n\(marker) begin %s\\n' "$_name"; printf '\\n\(marker) begin %s\\n' "$_name" >&2
+          printf '\\n\(marker) begin %s\\n' "$_name"; printf '\\n\(marker) begin %s\\n' "${_name%.gz}" >&2
           "$@"; _rc=$?
           printf '\\n\(marker) end %s %d\\n' "$_name" "$_rc"
-          printf '\\n\(marker) end %s %d\\n' "$_name" "$_rc" >&2
+          printf '\\n\(marker) end %s %d\\n' "${_name%.gz}" "$_rc" >&2
         }
         main() {
         export LC_ALL=C
@@ -166,7 +177,7 @@ public struct RemoteScript: Sendable {
     }
 
     /// ログイン時のメッセージなど、目印の外側にある行は捨てる。
-    func sections(_ output: String) -> [String: Section] {
+    func sections(_ output: String) throws -> [String: Section] {
         var result: [String: Section] = [:]
         var current: (name: String, start: String.Index)?
         for line in output.utf8.split(separator: UInt8(ascii: "\n")) where line.starts(with: marker.utf8) {
@@ -186,6 +197,33 @@ public struct RemoteScript: Sendable {
                 result[Section.timeout] = Section(status: Section.timedOut)
             }
         }
+        for (name, s) in result where name.hasSuffix(".gz") {
+            result[name] = nil
+            // 途中で失敗したものは、圧縮も途中で終わっている。
+            let text = s.status == 0 ? try Self.unpack(s.text) : ""
+            result[String(name.dropLast(3))] = Section(text: text ?? "", status: text == nil ? nil : s.status)
+        }
         return result
+    }
+
+    /// 展開した後の大きさの上限（バイト）。小さなデータが展開すると巨大になることもあるので、展開しながら確かめる。
+    static let unpackedLimit = 256 << 20
+
+    /// base64 で送られた gzip を展開する。壊れているか、途中で切れていれば nil。
+    static func unpack(_ base64: String, limit: Int = unpackedLimit) throws -> String? {
+        // 先頭の10バイトは固定の見出し、末尾の8バイトは検査用の値と元の大きさ。
+        guard let packed = Data(base64Encoded: base64, options: .ignoreUnknownCharacters), packed.count >= 18,
+              packed.prefix(4).elementsEqual([0x1f, 0x8b, 8, 0]) else { return nil }
+        var rest = packed.dropFirst(10).dropLast(8), text = Data()
+        guard let filter = try? InputFilter(.decompress, using: .zlib, readingFrom: { (n: Int) -> Data? in
+            defer { rest = rest.dropFirst(n) }
+            return Data(rest.prefix(n))
+        }) else { return nil }
+        while let chunk = try? filter.readData(ofLength: 1 << 16), !chunk.isEmpty {
+            guard text.count + chunk.count <= limit else { throw FetchError.tooMuchOutput }
+            text.append(chunk)
+        }
+        let size = packed.suffix(4).reversed().reduce(0) { $0 << 8 | Int($1) }
+        return text.count == size ? String(decoding: text, as: UTF8.self) : nil
     }
 }

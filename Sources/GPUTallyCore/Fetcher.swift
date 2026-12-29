@@ -41,7 +41,7 @@ public struct Fetcher: Sendable {
 
     private func run(_ script: RemoteScript, on c: ClusterConfig) async throws -> Reply {
         let r = try await ssh.run(host: c.sshHost, script: script.text)
-        return Reply(out: script.sections(r.stdout), err: script.sections(r.stderr), result: r)
+        return Reply(out: try script.sections(r.stdout), err: try script.sections(r.stderr), result: r)
     }
 
     private func fetchSlurm(_ c: ClusterConfig, now: Date) async throws -> UsageSnapshot {
