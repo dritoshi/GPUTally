@@ -114,7 +114,9 @@
 "スパコンを選択してください" = "Select a Cluster";
 "保存していない変更があります" = "You have unsaved changes";
 "自動更新の間隔" = "Refresh interval";
-"VPNにつながったときは、間隔を待たずに更新します。" = "When your VPN connects, GPUTally refreshes right away.";
+"スパコンに負荷をかけないよう、最短は1時間です。スパコンごとの間隔は、それぞれの設定で変えられます。届かなかったスパコンは、VPNにつながると間隔を待たずに更新します。" = "The minimum is 1 hour, to go easy on the clusters. You can set a different interval in each cluster's settings. When your VPN connects, clusters that couldn't be reached refresh right away.";
+"全体の設定に合わせる（%@）" = "Same as General (%@)";
+"ジョブの多いスパコンでは長めにしてください。最短は1時間です。「更新」ボタンを押すと、間隔を待たずに取得します。" = "Choose a longer interval for clusters with many jobs. The minimum is 1 hour. Click Refresh to update right away.";
 "ログイン時に起動" = "Open at login";
 "外観" = "Appearance";
 "システムに合わせる" = "System";

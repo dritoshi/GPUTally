@@ -120,6 +120,11 @@ public struct SSHClient: Sendable {
         return NetworkTarget(host: j.hostname, port: port ?? j.port, isJump: true)
     }
 
+    /// 実際につなぐ相手。~/.ssh/config を読めなければ空。
+    func address(host: String) async -> String {
+        await resolve(host: host).map { "\($0.hostname):\($0.port)" } ?? ""
+    }
+
     public func run(host: String, script: String) async throws -> CommandResult {
         let args = await controlOptions(host: host) + [
             "-T",

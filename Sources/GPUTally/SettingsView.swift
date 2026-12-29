@@ -267,11 +267,11 @@ private struct GeneralPane: View {
     var body: some View {
         Form {
             Section {
-                Picker(selection: Binding(get: { store.config.refreshMinutes }, set: store.setRefreshMinutes)) {
-                    ForEach([5, 15, 30, 60], id: \.self) {
-                        Text(Duration.seconds($0 * 60).formatted(.units(allowed: [.minutes], width: .wide))).tag($0)
-                    }
-                } label: { RowLabel("自動更新の間隔", "VPNにつながったときは、間隔を待たずに更新します。") }
+                Picker(selection: Binding(get: { store.config.defaultInterval }, set: store.setRefreshMinutes)) {
+                    ForEach(Format.intervalChoices(including: store.config.defaultInterval), id: \.self) { Text(Format.interval($0)).tag($0) }
+                } label: {
+                    RowLabel("自動更新の間隔", "スパコンに負荷をかけないよう、最短は1時間です。スパコンごとの間隔は、それぞれの設定で変えられます。届かなかったスパコンは、VPNにつながると間隔を待たずに更新します。")
+                }
                 Toggle("ログイン時に起動", isOn: $launchAtLogin)
                     .onChange(of: launchAtLogin) { _, on in
                         guard on != (SMAppService.mainApp.status == .enabled) else { return }

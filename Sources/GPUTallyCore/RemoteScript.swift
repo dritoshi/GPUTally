@@ -39,7 +39,14 @@ public struct RemoteScript: Sendable {
     static let sharedTimeout = 60
     static let sreportTimeout = 30
 
-    static func slurm(_ c: ClusterConfig, queryStart: Date, period: (start: Date, end: Date?), now: Date = Date(),
+    /// どこから読むか。前回までの記録に継ぎ足すときは、期間の初めより後になる。
+    struct Reading {
+        var mine: Date, all: Date
+        /// 前回、account を使っていないスパコンだと確かめてある。
+        var knownCluster = false
+    }
+
+    static func slurm(_ c: ClusterConfig, reading: Reading, period: (start: Date, end: Date?), now: Date = Date(),
                       limit: Int) -> (script: RemoteScript, delimiters: Delimiters) {
         let delimiters = Delimiters(mine: token(), all: token())
         func date(_ d: Date) -> String { "$(date -d @\(Int(d.timeIntervalSince1970)) +%Y-%m-%dT%H:%M:%S)" }
@@ -53,14 +60,14 @@ public struct RemoteScript: Sendable {
         ME=$(id -un)
         \(myAccounts)
         \(privateData)
-        SINCE=\(date(queryStart)) || return 4
+        SINCE=\(date(reading.mine)) && SINCE_ALL=\(date(reading.all)) || return 4
         ACCT=\(quote(c.accounts.joined(separator: ",")))
         set -- -u "$ME"
         if [ -n "$ACCT" ]; then set -- "$@" -A "$ACCT"; else ACCT=$(my_accounts | paste -sd, -); fi
         export SLURM_TIME_FORMAT=%s
         WHOLE=; ALL=()
         if [ -n "$ACCT" ]; then WHOLE=account; ALL=(-A "$ACCT")
-        elif sacct -X -D -P -n -S "$SINCE" "$@" -o Account | awk 'NF { n = 1 } END { exit !(NR && !n) }'; then WHOLE=cluster
+        elif \(reading.knownCluster ? "true" : #"sacct -X -D -P -n -S "$SINCE" "$@" -o Account | awk 'NF { n = 1 } END { exit !(NR && !n) }'"#); then WHOLE=cluster
         fi
         # --foreground が無いと、timeout は別のプロセスグループに分かれ、全体の時間切れで一緒に止められない。
         LIMIT=; timeout --foreground 10 true 2>/dev/null && LIMIT="timeout --foreground"
@@ -68,6 +75,7 @@ public struct RemoteScript: Sendable {
         run now date +%s
         run me echo "$ME"
         run whole echo "$WHOLE"
+        run scope echo "$ACCT"
         run tres sacctmgr -n -P show tres format=Type,Name
         run private echo "$PRIVATE"
         run squeue squeue -h -r "$@" -o '%A|%T|%u'
@@ -75,7 +83,7 @@ public struct RemoteScript: Sendable {
         run sshare sshare -P -n -o Account,User,GrpTRESMins,GrpTRESRaw
         \(packed)
         run sacct$GZ $PACK sacct -X -D -P -n --delimiter=\(delimiters.mine) -S "$SINCE" "$@" -o \(SlurmParser.sacctFields)
-        [ -z "$WHOLE" ] || run sacct_all$GZ $PACK ${LIMIT:+$LIMIT \(sharedTimeout)} sacct -X -D -P -n --delimiter=\(delimiters.all) -S "$SINCE" -a "${ALL[@]}" -o \(SlurmParser.sacctFields)
+        [ -z "$WHOLE" ] || run sacct_all$GZ $PACK ${LIMIT:+$LIMIT \(sharedTimeout)} sacct -X -D -P -n --delimiter=\(delimiters.all) -S "$SINCE_ALL" -a "${ALL[@]}" -o \(SlurmParser.sacctFields)
         # ほかの人のジョブが非公開か、公開かどうかを確かめられないスパコンだけ、合計を sreport から読む。
         DBD=$(echo "$PRIVATE" | sed -n 's/^dbd=//p')
         case "$ACCT,${DBD:-jobs}," in

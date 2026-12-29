@@ -3,10 +3,12 @@ import Foundation
 public struct Fetcher: Sendable {
     public let ssh: SSHClient
     public let calendar: Calendar
+    /// 前回までに読んだジョブの置き場所。nil なら、毎回全部を読む。
+    public let history: HistoryFolder?
     public static let dailyDays = 30
 
-    public init(ssh: SSHClient = SSHClient(), calendar: Calendar = .current) {
-        self.ssh = ssh; self.calendar = calendar
+    public init(ssh: SSHClient = SSHClient(), calendar: Calendar = .current, history: HistoryFolder? = nil) {
+        self.ssh = ssh; self.calendar = calendar; self.history = history
     }
 
     public func fetch(_ c: ClusterConfig, now: Date = Date()) async throws -> UsageSnapshot {
@@ -45,10 +47,27 @@ public struct Fetcher: Sendable {
     }
 
     private func fetchSlurm(_ c: ClusterConfig, now: Date) async throws -> UsageSnapshot {
+        var scope: JobHistory.Scope?
+        if let history {
+            let here = JobHistory.Scope(host: c.sshHost, address: await ssh.address(host: c.sshHost), setup: c.setupCommand, accounts: c.accounts)
+            scope = here
+            if let saved = history.load(c.id), saved.scope.connectsSame(as: here),
+               let s = try await fetchSlurm(c, now: now, scope: here, saved: saved) { return s }
+        }
+        return try await fetchSlurm(c, now: now, scope: scope, saved: nil)!
+    }
+
+    /// saved があれば、最近の分だけを読んで継ぎ足す。所属や公開の設定などが変わっていてつながらなければ nil。
+    private func fetchSlurm(_ c: ClusterConfig, now: Date, scope: JobHistory.Scope?, saved: JobHistory?) async throws -> UsageSnapshot? {
         let period = c.period(now: now, calendar: calendar)
         let queryStart = Aggregator(calendar: calendar, now: now, periodStart: period.start,
                                     dailyDays: Self.dailyDays).queryStart
-        let (script, delimiters) = RemoteScript.slurm(c, queryStart: queryStart, period: period, now: now, limit: ssh.remoteLimit)
+        let nextMine = saved?.mine.nextStart(needed: queryStart, now: now), nextAll = saved?.all?.nextStart(needed: queryStart, now: now)
+        if saved != nil, nextMine == nil, nextAll == nil { return nil }
+        // 片方だけを継ぎ足すと、account の使い方を確かめる範囲も狭くなるので、前回わかったことを使う。
+        let reading = RemoteScript.Reading(mine: nextMine ?? queryStart, all: nextAll ?? queryStart,
+                                           knownCluster: saved.map { $0.scope.whole == SlurmReport.Whole.cluster.rawValue } ?? false)
+        let (script, delimiters) = RemoteScript.slurm(c, reading: reading, period: period, now: now, limit: ssh.remoteLimit)
         let reply = try await run(script, on: c)
 
         guard let sacct = reply.text("sacct") else { throw FetchError.remote(reply.explain("sacct")) }
@@ -60,10 +79,26 @@ public struct Fetcher: Sendable {
         // 名前がわからないと、自分のジョブをほかの人の分としても数えてしまう。
         guard !me.isEmpty else { throw FetchError.remote(String(localized: "スパコンでの自分のユーザー名を取得できませんでした")) }
 
-        let own = SlurmParser.sacct(sacct, delimiter: delimiters.mine)
-        let myNames = Set(own.jobs.map(\.user)).union([me])
-        let shared = reply.text("sacct_all").map { SlurmParser.sacct($0, delimiter: delimiters.all) }
+        let privacy = reply.out["private"]?.text ?? ""
+        let wholeName = (reply.out["whole"]?.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        var here = scope
+        here?.user = me; here?.whole = wholeName
+        here?.wholeAccounts = (reply.out["scope"]?.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        here?.hidesJobs = SlurmParser.hidesJobs(privacy, .dbd)
+        if let saved, saved.scope != here { return nil }
+
+        let ownRows = SlurmParser.sacct(sacct, delimiter: delimiters.mine)
+        let sharedRows = reply.text("sacct_all").map { SlurmParser.sacct($0, delimiter: delimiters.all) }
+        guard let own = Self.join(ownRows, to: nextMine == nil ? nil : saved?.mine, from: queryStart, now: clusterNow) else { return nil }
+        var shared: Joined?
+        if let sharedRows {
+            guard let s = Self.join(sharedRows, to: nextAll == nil ? nil : saved?.all, from: queryStart, now: clusterNow) else { return nil }
+            shared = s
+        }
+        let myNames = Set(own.list.users.keys).union([me])
         let othersJobs = shared?.jobs.filter { !myNames.contains($0.user) } ?? []
+        // GPU を使わずに終わったジョブは記録に残さないので、利用者の一覧で見る。
+        let seesOthers = shared?.list.users.keys.contains { !myNames.contains($0) } ?? false
 
         var warnings: [String] = []
         // GPU を記録していない Slurm では、使っていても0になる。使っていないことと区別する。
@@ -75,7 +110,6 @@ public struct Fetcher: Sendable {
             }
         }
 
-        let privacy = reply.out["private"]?.text ?? ""
         let myQueue = reply.text("squeue").map(SlurmParser.squeue)
         // squeue がほかの人のジョブを隠すスパコンでは、キューに無くても実行中かもしれないので照合に使わない。
         let othersQueue = SlurmParser.hidesJobs(privacy, .ctld) == true
@@ -89,7 +123,7 @@ public struct Fetcher: Sendable {
         let others = agg.aggregate(jobs: othersJobs, queue: othersQueue)
 
         let visibility: SlurmReport.Visibility
-        switch (shared == nil, SlurmParser.hidesJobs(privacy, .dbd), othersJobs.isEmpty) {
+        switch (shared == nil, SlurmParser.hidesJobs(privacy, .dbd), !seesOthers) {
         case (true, _, _): visibility = .unavailable
         case (_, true, let none): visibility = none ? .hidden : .partial
         case (_, nil, true): visibility = .unknown
@@ -98,11 +132,11 @@ public struct Fetcher: Sendable {
         let limits = reply.text("sshare").flatMap(SlurmParser.sshare)
         let hourly = visibility == .hidden || visibility == .unknown
             ? reply.text("sreport").flatMap { SlurmParser.sreport($0, me: myNames) } : nil
-        let whole: SlurmReport.Whole = reply.out["whole"]?.text.contains("cluster") == true ? .cluster : .account
+        let whole: SlurmReport.Whole = SlurmReport.Whole(rawValue: wholeName) ?? .account
         let report = SlurmReport(user: me, mine: mine.usage, others: others.usage, visibility: visibility,
                                  limits: limits ?? [], hourly: hourly, whole: whole)
 
-        if shared == nil { warnings.append(reply.explainShared(whole, noJobs: own.jobs.isEmpty)) }
+        if shared == nil { warnings.append(reply.explainShared(whole, noJobs: own.list.users.isEmpty)) }
         let stale = mine.stale + others.stale
         if stale > 0 { warnings.append(String(localized: "終了時刻が記録されていないのにキューに無いジョブ \(stale) 件を集計から除きました")) }
         // account 全体の出力には自分の行も含まれるので、足さずに多いほうを出す。
@@ -114,8 +148,21 @@ public struct Fetcher: Sendable {
             warnings.append(String(localized: "ほかの人の待機中のジョブを取得できないため、全体の待機中は不明です"))
         }
         if limits == nil { warnings.append(String(localized: "sshareで確認できないため、Slurmに設定された上限は不明です")) }
+        // 読めない行がある記録に継ぎ足すと、その行を数えていないことを伝えられなくなるので、残さずに毎回全部を読む。
+        // 全体の範囲が決まらなかったときも、次に決まるかもしれないので残さない。
+        if let history, let here, unreadable == 0, !wholeName.isEmpty, !Task.isCancelled {
+            history.save(JobHistory(scope: here, mine: own.list, all: shared?.list ?? saved?.all), for: c.id)
+        }
         return UsageSnapshot(fetchedAt: Date(), periodStart: period.start, periodEnd: period.end,
                              slurm: report, warnings: warnings)
+    }
+
+    private typealias Joined = (jobs: [SacctJob], unreadable: Int, list: JobList)
+
+    /// 読んだ行を前回までの記録に継ぎ足す。記録が無ければ、行をそのまま使う。
+    private static func join(_ rows: (jobs: [SacctJob], unreadable: Int), to list: JobList?, from start: Date, now: Date) -> Joined? {
+        guard let list else { return (rows.jobs, rows.unreadable, JobList(jobs: rows.jobs, from: start, now: now)) }
+        return list.adding(rows.jobs, from: start, now: now).map { ($0.jobs, rows.unreadable, $0.list) }
     }
 
     private func fetchCustom(_ c: ClusterConfig, now: Date) async throws -> UsageSnapshot {

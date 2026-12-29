@@ -14,13 +14,16 @@ final class Store: ObservableObject {
     @Published private(set) var config: AppConfig
     @Published private(set) var states: [UUID: ClusterState] = [:]
     /// 次に自動更新する時刻。
-    @Published private(set) var nextRefresh: Date?
+    @Published private(set) var nextRefresh: [UUID: Date] = [:]
     /// Mac 自体がネットワークにつながっていない。
     @Published private(set) var isOffline = false
 
     let ssh = SSHClient()
     private let directory: URL
+    private let history: HistoryFolder
     private var timer: Timer?
+    /// 最後に取得を始めた時刻。
+    private var attempts: [UUID: Date] = [:]
     private var retryTimer: Timer?
     private let pathMonitor = NWPathMonitor()
     private var pathChange: Task<Void, Never>?
@@ -44,6 +47,7 @@ final class Store: ObservableObject {
             directory = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
                 .appendingPathComponent("GPUTally", isDirectory: true)
         }
+        history = HistoryFolder(url: directory.appendingPathComponent("history", isDirectory: true))
         let file = directory.appendingPathComponent("config.json")
         do { config = try Self.load(AppConfig.self, from: file) ?? AppConfig() } catch {
             config = AppConfig()
@@ -73,7 +77,7 @@ final class Store: ObservableObject {
 
     func select(_ id: UUID) { config.selectedClusterID = id; saveConfig() }
 
-    func setRefreshMinutes(_ m: Int) { config.refreshMinutes = m; saveConfig(); startTimer() }
+    func setRefreshMinutes(_ m: Int) { config.refreshMinutes = m; saveConfig(); schedule() }
 
     func setMenuBarDisplay(_ d: MenuBarDisplay) { config.menuBarDisplay = d; saveConfig() }
 
@@ -90,7 +94,7 @@ final class Store: ObservableObject {
         }
         saveConfig()
         // 表示名などを変えただけなら、前の数字をそのまま使える。
-        if let old, old.fetchesSame(as: cluster) { return }
+        if let old, old.fetchesSame(as: cluster) { return schedule() }
         // 条件を変えると前の数字は意味が変わるので、残さずに取り直す。
         cancelFetch(cluster.id)
         states[cluster.id] = ClusterState()
@@ -105,20 +109,22 @@ final class Store: ObservableObject {
         if config.selectedClusterID == id { config.selectedClusterID = nil }
         cancelFetch(id)
         states[id] = nil
-        saveConfig(); saveCache()
+        attempts[id] = nil
+        history.remove(id)
+        saveConfig(); saveCache(); schedule()
         if let host { closeLogin(host) }
     }
 
     // MARK: 取得
 
     func start() {
-        startTimer()
+        history.removeAll(except: Set(config.clusters.map(\.id)))
         NSWorkspace.shared.notificationCenter.addObserver(
             forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in
-            Task { @MainActor in await self?.refreshAll(automatic: true) }
+            Task { @MainActor in await self?.refreshDue() }
         }
         watchNetwork()
-        Task { await refreshAll(automatic: true) }
+        Task { await refreshDue() }
     }
 
     /// VPN につないだら、次の定期更新を待たずに取り直す。
@@ -166,32 +172,51 @@ final class Store: ObservableObject {
         return await Reachability.probe(target) == .reachable
     }
 
-    private func startTimer() {
+    /// 次に取得する時刻が来たら起きるようにする。
+    private func schedule() {
+        let now = Date()
+        nextRefresh = Dictionary(config.clusters.map { ($0.id, nextFetch(of: $0, now: now)) }, uniquingKeysWith: { a, _ in a })
         timer?.invalidate()
-        defer { nextRefresh = timer?.fireDate }
-        timer = Timer.scheduledTimer(withTimeInterval: Double(config.refreshMinutes) * 60, repeats: true) { [weak self] _ in
-            Task { @MainActor in
-                self?.nextRefresh = self?.timer?.fireDate
-                await self?.refreshAll(automatic: true)
-            }
+        timer = nil
+        // 取得中のスパコンは、始めた時刻から数えるので、もう次の時刻になっている。
+        guard let next = nextRefresh.values.min() else { return }
+        timer = Timer.scheduledTimer(withTimeInterval: max(next.timeIntervalSince(now), 1), repeats: false) { [weak self] _ in
+            Task { @MainActor in await self?.refreshDue() }
         }
     }
 
-    func refreshAll(automatic: Bool = false) async {
+    func refreshAll() async {
         await withTaskGroup(of: Void.self) { group in
-            for c in config.clusters { group.addTask { await self.refresh(c.id, automatic: automatic) } }
+            for c in config.clusters { group.addTask { await self.refresh(c.id) } }
         }
+    }
+
+    /// 前回から設定した間隔が過ぎたスパコンだけを取り直す。起動やスリープからの復帰が続いても、間隔より短くはならない。
+    private func refreshDue() async {
+        let now = Date()
+        await withTaskGroup(of: Void.self) { group in
+            for c in config.clusters where fetches[c.id] == nil && nextFetch(of: c, now: now) <= now {
+                group.addTask { await self.refresh(c.id, automatic: true) }
+            }
+        }
+        schedule()
+    }
+
+    private func nextFetch(of c: ClusterConfig, now: Date) -> Date {
+        config.nextFetch(of: c, last: attempts[c.id] ?? states[c.id]?.snapshot?.fetchedAt, now: now)
     }
 
     func refresh(_ id: UUID, automatic: Bool = false) async {
         guard let c = config.clusters.first(where: { $0.id == id }), fetches[id] == nil else { return }
         // 認証に失敗したまま自動で再試行を続けると、不正アクセスとみなされて遮断されかねない。
         let needsLogin = automatic && state(id).error?.needsUser == true
-        let task = Task { [ssh] in
+        let task = Task { [ssh, history] in
             if needsLogin, await !ssh.hasSharedConnection(host: c.sshHost) { throw CancellationError() }
-            return try await Fetcher(ssh: ssh).fetch(c)
+            return try await Fetcher(ssh: ssh, history: history).fetch(c)
         }
         fetches[id] = task
+        attempts[id] = Date()
+        schedule()
         states[id, default: ClusterState()].isLoading = true
         let result = await task.result
 

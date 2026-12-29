@@ -44,6 +44,8 @@ public struct ClusterConfig: Codable, Identifiable, Equatable, Sendable {
     /// 名前付きグループ used / limit / remaining のどれかを含む正規表現。
     public var customPattern: String
     public var customUnit: String
+    /// このスパコンだけの自動更新の間隔。nil なら全体の設定に合わせる。
+    public var refreshMinutes: Int?
 
     public init(
         id: UUID = UUID(), name: String = "", sshHost: String = "", kind: SourceKind = .slurm,
@@ -94,10 +96,11 @@ public struct ClusterConfig: Codable, Identifiable, Equatable, Sendable {
         return choices.filter(next.contains) + next.filter { !choices.contains($0) }
     }
 
-    /// 取得する内容が同じか。表示名、上限、使う数字は、取得した後の見せ方だけに関わる。
+    /// 取得する内容が同じか。表示名、上限、使う数字は取得した後の見せ方だけに、更新の間隔は次にいつ取得するかだけに関わる。
     public func fetchesSame(as other: ClusterConfig) -> Bool {
         var c = self
         c.name = other.name; c.limitGPUHours = other.limitGPUHours; c.scope = other.scope
+        c.refreshMinutes = other.refreshMinutes
         return c == other
     }
 
@@ -139,6 +142,7 @@ public enum Appearance: String, Codable, CaseIterable, Sendable {
 
 public struct AppConfig: Codable, Equatable, Sendable {
     public var clusters: [ClusterConfig]
+    /// 設定ファイルに書かれている値。使うときは interval か defaultInterval で読む。
     public var refreshMinutes: Int
     public var menuBarDisplay: MenuBarDisplay
     public var selectedClusterID: UUID?
@@ -151,11 +155,28 @@ public struct AppConfig: Codable, Equatable, Sendable {
         set { updateCheck = newValue }
     }
 
-    public init(clusters: [ClusterConfig] = [], refreshMinutes: Int = 15,
+    public init(clusters: [ClusterConfig] = [], refreshMinutes: Int = standardInterval,
                 menuBarDisplay: MenuBarDisplay = .used, selectedClusterID: UUID? = nil, appearance: Appearance? = nil) {
         self.appearance = appearance
         self.clusters = clusters; self.refreshMinutes = refreshMinutes
         self.menuBarDisplay = menuBarDisplay; self.selectedClusterID = selectedClusterID
+    }
+
+    /// 自動更新の間隔（分）。スパコンに負荷をかけないよう、shortestInterval より短くはできない。
+    public static let shortestInterval = 60, standardInterval = 120
+    /// 設定画面で選べる値。
+    public static let intervals = [60, 120, 180, 360, 720, 1440]
+
+    /// 全体の間隔。以前の版で選べた短い値や、設定ファイルに直接書かれた短い値は使わず、標準の間隔にする。
+    public var defaultInterval: Int { Self.allowed(refreshMinutes) ?? Self.standardInterval }
+    public func interval(for c: ClusterConfig) -> Int { Self.allowed(c.refreshMinutes) ?? defaultInterval }
+
+    private static func allowed(_ minutes: Int?) -> Int? { minutes.flatMap { (shortestInterval...525_600).contains($0) ? $0 : nil } }
+
+    /// 次に自動で取得する時刻。last は、前回取得を始めた時刻。取得したことがないか、時計が戻っていれば今すぐ。
+    public func nextFetch(of c: ClusterConfig, last: Date?, now: Date = Date()) -> Date {
+        guard let last, last <= now else { return now }
+        return max(last.addingTimeInterval(Double(interval(for: c)) * 60), now)
     }
 }
 

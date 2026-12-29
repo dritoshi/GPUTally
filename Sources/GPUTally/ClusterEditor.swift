@@ -52,6 +52,7 @@ struct ClusterEditor: View {
             diagnosis
             if draft.kind == .slurm { target } else { command; period }
             if draft.kind == .slurm { limit }
+            interval
             if saved != nil { removal }
         }
         .settingsForm()
@@ -304,6 +305,19 @@ struct ClusterEditor: View {
             if let until = draft.untilDate {
                 DatePicker("終了日", selection: Binding(get: { until }, set: { draft.untilDate = $0 }), displayedComponents: .date)
             }
+        }
+    }
+
+    private var interval: some View {
+        Section {
+            Picker("自動更新の間隔", selection: $draft.refreshMinutes) {
+                Text("全体の設定に合わせる（\(Format.interval(store.config.defaultInterval))）").tag(nil as Int?)
+                ForEach(Format.intervalChoices(including: draft.refreshMinutes.map { _ in store.config.interval(for: draft) }), id: \.self) {
+                    Text(Format.interval($0)).tag($0 as Int?)
+                }
+            }
+        } header: { Text("更新") } footer: {
+            SectionNote("ジョブの多いスパコンでは長めにしてください。最短は1時間です。「更新」ボタンを押すと、間隔を待たずに取得します。")
         }
     }
 

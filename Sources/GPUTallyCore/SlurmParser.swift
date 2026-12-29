@@ -107,7 +107,11 @@ public enum SlurmParser {
 
     /// 暦の計算が終わらなくなるような、ありえない時刻は nil。
     static func epoch(_ s: String) -> Date? {
-        guard let t = Int(s), t > 0 else { return nil }
+        Int(s).flatMap(date)
+    }
+
+    static func date(_ t: Int) -> Date? {
+        guard t > 0 else { return nil }
         let date = Date(timeIntervalSince1970: TimeInterval(t))
         return date < .distantFuture ? date : nil
     }

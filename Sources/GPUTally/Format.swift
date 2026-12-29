@@ -22,6 +22,16 @@ enum Format {
         return rounded(p, .toNearestOrAwayFromZero) + "%"
     }
 
+    /// 更新の間隔（分）。
+    static func interval(_ minutes: Int) -> String {
+        Duration.seconds(minutes * 60).formatted(.units(allowed: [.hours, .minutes], width: .wide))
+    }
+
+    /// 選べる間隔。設定ファイルに書かれた、一覧に無い値も選ばれた状態で見せる。
+    static func intervalChoices(including current: Int?) -> [Int] {
+        Set(AppConfig.intervals + (current.map { [$0] } ?? [])).sorted()
+    }
+
     static func day(_ d: Date) -> String { d.formatted(.dateTime.year().month().day()) }
 
     /// 今日なら時刻だけ、それより前なら日付も付ける。

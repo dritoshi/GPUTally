@@ -90,7 +90,7 @@ private func fetcher(timeout: Int = 60, outputLimit: Int = 256 << 20) -> Fetcher
     /// 目印と区切りは、取得のたびに、しかも sacct ごとに変わる。
     @Test func tokensDiffer() {
         let c = ClusterConfig(sshHost: "ok"), period = (at(2026, 4, 1), nil as Date?)
-        let a = RemoteScript.slurm(c, queryStart: Date(), period: period, limit: 1), b = RemoteScript.slurm(c, queryStart: Date(), period: period, limit: 1)
+        let a = RemoteScript.slurm(c, reading: .init(mine: Date(), all: Date()), period: period, limit: 1), b = RemoteScript.slurm(c, reading: .init(mine: Date(), all: Date()), period: period, limit: 1)
         #expect(Set([a.script.marker, b.script.marker, a.delimiters.mine, a.delimiters.all, b.delimiters.mine, b.delimiters.all]).count == 6)
     }
 
@@ -187,7 +187,7 @@ private func fetcher(timeout: Int = 60, outputLimit: Int = 256 << 20) -> Fetcher
     @Test func sreportOnlyWhenHidden() async throws {
         func sections(_ host: String) async throws -> [String: RemoteScript.Section] {
             let c = ClusterConfig(sshHost: host)
-            let script = RemoteScript.slurm(c, queryStart: at(2026, 4, 1), period: (at(2026, 4, 1), at(2026, 6, 1)), now: at(2026, 12, 29), limit: 60).script
+            let script = RemoteScript.slurm(c, reading: .init(mine: at(2026, 4, 1), all: at(2026, 4, 1)), period: (at(2026, 4, 1), at(2026, 6, 1)), now: at(2026, 12, 29), limit: 60).script
             return try script.sections(try await fetcher().ssh.run(host: host, script: script.text).stdout)
         }
         #expect(try await sections("ok")["sreport"] == nil)
@@ -214,7 +214,7 @@ private func fetcher(timeout: Int = 60, outputLimit: Int = 256 << 20) -> Fetcher
     /// PrivateData 以外の設定（パスワードなど）は手元に送らない。
     @Test func sendsOnlyPrivateData() async throws {
         let c = ClusterConfig(sshHost: "private")
-        let r = try await fetcher().ssh.run(host: c.sshHost, script: RemoteScript.slurm(c, queryStart: Date(), period: (Date(), nil), limit: 60).script.text)
+        let r = try await fetcher().ssh.run(host: c.sshHost, script: RemoteScript.slurm(c, reading: .init(mine: Date(), all: Date()), period: (Date(), nil), limit: 60).script.text)
         #expect(!r.stdout.contains("secret") && r.stdout.contains("dbd=accounts,jobs"))
     }
 
@@ -278,7 +278,7 @@ private func fetcher(timeout: Int = 60, outputLimit: Int = 256 << 20) -> Fetcher
         var totals: [Double] = []
         for (setup, name) in [("", "sacct.gz"), (noGzip, "sacct")] {
             let c = ClusterConfig(sshHost: "ok", setupCommand: setup)
-            let script = RemoteScript.slurm(c, queryStart: at(2026, 4, 1), period: (at(2026, 4, 1), nil), limit: 60).script
+            let script = RemoteScript.slurm(c, reading: .init(mine: at(2026, 4, 1), all: at(2026, 4, 1)), period: (at(2026, 4, 1), nil), limit: 60).script
             let raw = try await fetcher().ssh.run(host: "ok", script: script.text).stdout
             #expect(raw.contains(" begin \(name)\n") && raw.contains(" begin \(name.replacingOccurrences(of: "sacct", with: "sacct_all"))\n"))
             totals.append(try #require(try await fetcher().fetch(c).slurm).all.totalGPUHours)

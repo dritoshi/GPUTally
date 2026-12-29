@@ -112,7 +112,7 @@ Under Display you can follow the system appearance or always use light or dark m
 
 The app uses English or Japanese, whichever comes first in your Mac's language list, and English if neither is there. Dates, times, and numbers follow your region.
 
-Settings are stored in `~/Library/Application Support/GPUTally/config.json`.
+Settings are stored in `~/Library/Application Support/GPUTally/config.json`. The `history` folder next to it holds the records of finished jobs (user name, account, number of GPUs, and times). They include other people's jobs, so only you can read them. Job names aren't kept. Removing a cluster also deletes its records.
 
 GPUTally talks only to the clusters you set up (including jump hosts) and to GitHub, where it checks for new versions. It never sends your usage or settings to GitHub.
 
@@ -144,7 +144,14 @@ GPU hours = allocated GPUs × elapsed time. There is no weighting by GPU model, 
 - Days follow your Mac's time zone.
 - The limit set in Slurm comes from `GrpTRESMins` and `GrpTRESRaw` in `sshare`. Depending on the configuration, that usage decays over time and won't match the cumulative value. QOS limits aren't supported.
 
-Each update reads every job since the start of the period again, over a compressed connection. If your account runs many jobs, choose a longer refresh interval. If fetching the whole account takes 60 seconds or more, GPUTally stops and shows only your usage. If the whole update takes more than 100 seconds, it also stops the commands still running on the cluster.
+### Keeping the load on clusters low
+
+- **Refresh interval**: 2 hours by default, 1 hour at minimum. Set it for all clusters under General, or for one cluster in its own settings. Opening the app or waking your Mac doesn't trigger an update until the interval has passed. The Refresh button always updates right away.
+- **Only what's new**: GPUTally keeps a record of finished jobs on your Mac. After the first update, it asks `sacct` only for jobs from 24 hours before the previous update onward. The 24-hour overlap catches jobs that Slurm records late.
+- **Full reads**: Once a week, it reads everything since the start of the period again. It also does so when your settings, accounts, or job visibility change, or when a job that was running last time can't be found. Corrections that Slurm makes more than 24 hours late can take up to about a week to show up.
+- **Compression**: Job lists are compressed before they're sent.
+
+If fetching the whole account takes 60 seconds or more, GPUTally stops and shows only your usage. If the whole update takes more than 100 seconds, it also stops the commands still running on the cluster.
 
 The only Slurm commands it runs are `sacct`, `squeue`, `sshare`, `sreport`, and `sacctmgr show`. The rest are standard tools such as `date`, `id`, and `awk`. It writes nothing on the cluster.
 

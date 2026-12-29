@@ -211,7 +211,7 @@ private struct StatusBox: View {
         switch status {
         case .offline, .unreachable: next = String(localized: "つながりしだい自動で更新")
         case .needsLogin, .hostKey, .config: next = String(localized: "自動更新は停止中")
-        default: next = store.nextRefresh.map { String(localized: "次回 \(Format.time($0))") } ?? ""
+        default: next = store.nextRefresh[cluster.id].map { String(localized: "次回 \(Format.time($0))") } ?? ""
         }
         return next.isEmpty ? last : String(localized: "\(last)・\(next)")
     }
