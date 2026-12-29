@@ -16,7 +16,7 @@ case " $* " in
   *" denied "*) echo "user@denied: Permission denied (publickey,keyboard-interactive)." >&2; exit 255 ;;
   *" newhost "*) printf 'No ED25519 host key is known for newhost and you have requested strict checking.\nHost key verification failed.\n' >&2; exit 255 ;;
   *" down "*) echo "ssh: connect to host down port 22: Operation timed out" >&2; exit 255 ;;
-  *" slow "*) exec sleep 30 ;;
+  *" slow "*) exec sleep 90 ;;
   *" flood "*) exec yes ;;
   *" loggedin "*) echo "すでにある接続を使わなかった" >&2; exit 255 ;;
   *" noslurm "*) export PATH="$dir/bin-date:/usr/bin:/bin" ;;
@@ -51,6 +51,6 @@ case " $* " in
   *" clock-"*) h=" $* "; h=${h##* clock-}; export FAKE_CLOCK=${h%% *} ;;
 esac
 # ControlPersist の常駐プロセスのように、出力先を握ったまま残る。
-case " $* " in *" persist "*) sleep 20 & ;; esac
+case " $* " in *" persist "*) sleep 70 & ;; esac
 echo "*** Welcome to the fake cluster ***"
 exec bash -s

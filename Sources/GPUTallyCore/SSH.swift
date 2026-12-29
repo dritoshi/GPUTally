@@ -194,7 +194,8 @@ public struct SSHClient: Sendable {
         let child = Child()
         return try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { cont in
-                DispatchQueue.global(qos: .utility).async {
+                // 終わるまで待つので、共用のスレッドは使わない。空きが無いと、いつまでも始まらない。
+                Thread.detachNewThread {
                     cont.resume(with: Result {
                         try runBlocking(child, path, args, input: input, timeout: timeout, outputLimit: outputLimit, environment: environment)
                     })
@@ -233,29 +234,74 @@ public struct SSHClient: Sendable {
         var status: Int32 { process.terminationStatus }
     }
 
-    private final class Box: @unchecked Sendable {
-        private let lock = NSLock()
+    /// コマンドの出力先につないだパイプ。読める分だけを読み、続きを待たない。
+    private final class Output {
+        private let file: FileHandle
         private var data = Data()
-        /// limit を超えたら捨てて false を返す。
-        func append(_ d: Data, limit: Int) -> Bool {
-            lock.withLock {
-                guard data.count + d.count <= limit else { data = Data(); return false }
-                data.append(d)
-                return true
-            }
+        /// 書き込む側がすべて閉じるまで true。
+        private(set) var isOpen = true
+
+        init(_ pipe: Pipe) {
+            file = pipe.fileHandleForReading
+            _ = fcntl(descriptor, F_SETFL, O_NONBLOCK)
         }
+
+        var descriptor: Int32 { file.fileDescriptor }
+
+        /// いまパイプにある分をすべて読む。limit を超えたら捨てて false を返す。
+        func read(limit: Int) -> Bool {
+            var buffer = [UInt8](repeating: 0, count: 1 << 16)
+            while isOpen {
+                let n = Darwin.read(descriptor, &buffer, buffer.count)
+                if n > 0 {
+                    guard data.count + n <= limit else { data = Data(); return false }
+                    data.append(contentsOf: buffer[..<n])
+                } else if n < 0, errno == EINTR {
+                    continue
+                } else if n < 0, errno == EAGAIN {
+                    break
+                } else {
+                    isOpen = false
+                }
+            }
+            return true
+        }
+
         /// ssh のメッセージには改行が CRLF の行がある。Swift は CRLF を1文字とみなし "\n" で分割できないので、揃えておく。
-        var text: String {
-            lock.withLock { String(decoding: data, as: UTF8.self) }.replacingOccurrences(of: "\r\n", with: "\n")
+        var text: String { String(decoding: data, as: UTF8.self).replacingOccurrences(of: "\r\n", with: "\n") }
+    }
+
+    /// コマンドに渡す入力。相手が読まなくても、書き込みで止まらない。
+    private final class Input {
+        private let file: FileHandle
+        private var rest: ArraySlice<UInt8>
+        private(set) var isOpen = true
+
+        init(_ pipe: Pipe, _ text: String) {
+            file = pipe.fileHandleForWriting; rest = Array(text.utf8)[...]
+            // 相手が先に終了したとき、書き込みの SIGPIPE でアプリごと落ちないようにする。
+            _ = fcntl(descriptor, F_SETNOSIGPIPE, 1)
+            _ = fcntl(descriptor, F_SETFL, O_NONBLOCK)
+        }
+
+        var descriptor: Int32 { file.fileDescriptor }
+
+        func write() {
+            while isOpen, !rest.isEmpty {
+                let n = rest.withUnsafeBytes { Darwin.write(descriptor, $0.baseAddress, $0.count) }
+                if n > 0 { rest = rest.dropFirst(n); continue }
+                if n < 0, errno == EINTR { continue }
+                if n < 0, errno == EAGAIN { return }
+                break
+            }
+            // 渡し終えたか、相手が閉じた。
+            if isOpen { isOpen = false; try? file.close() }
         }
     }
 
     private static func runBlocking(_ child: Child, _ path: String, _ args: [String], input: String, timeout: Int, outputLimit: Int,
                                     environment: [String: String]?) throws -> CommandResult {
         let stdin = Pipe(), stdout = Pipe(), stderr = Pipe()
-        // 相手が先に終了したとき、書き込みの SIGPIPE でアプリごと落ちないようにする。
-        _ = fcntl(stdin.fileHandleForWriting.fileDescriptor, F_SETNOSIGPIPE, 1)
-
         let exited = DispatchSemaphore(value: 0)
         do {
             try child.start { p in
@@ -269,29 +315,32 @@ public struct SSHClient: Sendable {
         // 起動する前に取り消された。
         if child.stopped != nil { throw CancellationError() }
 
-        // 出力が多いとパイプが詰まるので、stdout と stderr を並行して読む。
-        let out = Box(), err = Box()
-        let readers = DispatchGroup()
-        for (pipe, box) in [(stdout, out), (stderr, err)] {
-            DispatchQueue.global(qos: .utility).async(group: readers) {
-                while case let chunk = pipe.fileHandleForReading.availableData, !chunk.isEmpty {
-                    if !box.append(chunk, limit: outputLimit) { return child.stop(.tooMuchOutput) }
-                }
+        // 出力が多いとパイプが詰まるので、stdout と stderr を交互に読みながら終わるのを待つ。
+        let out = Output(stdout), err = Output(stderr), input = Input(stdin, input)
+        let deadline = DispatchTime.now() + .seconds(timeout)
+        var ended = false
+        while child.stopped == nil {
+            // 終わったかを先に見てから読む。ssh が終わっていれば、その出力はすべてパイプに入っている。
+            // ControlPersist の常駐プロセスが出力先を握り続けることがあるので、閉じられるのは待たない。
+            ended = ended || exited.wait(timeout: .now()) == .success
+            for o in [out, err] where !o.read(limit: outputLimit) { child.stop(.tooMuchOutput) }
+            if ended { break }
+            if DispatchTime.now() >= deadline { child.stop(.timedOut); break }
+            input.write()
+            var waiting = [out, err].filter(\.isOpen).map { pollfd(fd: $0.descriptor, events: Int16(POLLIN), revents: 0) }
+            if waiting.isEmpty {
+                ended = exited.wait(timeout: min(deadline, .now() + .milliseconds(100))) == .success
+            } else {
+                if input.isOpen { waiting.append(pollfd(fd: input.descriptor, events: Int16(POLLOUT), revents: 0)) }
+                _ = poll(&waiting, nfds_t(waiting.count), 100)
             }
         }
-        try? stdin.fileHandleForWriting.write(contentsOf: Data(input.utf8))
-        try? stdin.fileHandleForWriting.close()
-
-        if exited.wait(timeout: .now() + .seconds(timeout)) == .timedOut { child.stop(.timedOut) }
         switch child.stopped {
         case .cancelled: throw CancellationError()
         case .timedOut: throw FetchError.timeout(timeout)
         case .tooMuchOutput: throw FetchError.remote(String(localized: "スパコンからの出力が多すぎるため、読み取りを中止しました"))
         case nil: break
         }
-        // ControlPersist の常駐プロセスが出力先を握り続けることがあるので、終わりを待ち続けない。
-        // ssh 自体は終了しているので、残りはパイプにある分だけ。途中で切れても、末尾の目印が無いことでわかる。
-        _ = readers.wait(timeout: .now() + 2)
         return CommandResult(status: child.status, stdout: out.text, stderr: err.text)
     }
 }

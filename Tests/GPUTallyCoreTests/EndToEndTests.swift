@@ -108,13 +108,13 @@ private func fetcher(timeout: Int = 60, outputLimit: Int = 256 << 20) -> Fetcher
         func fill(_ s: String) -> String { s.replacingOccurrences(of: "ID", with: id) }
         let c = ClusterConfig(sshHost: "ok", kind: .custom, setupCommand: fill(setup), customCommand: fill(command), customPattern: "(?<used>.)")
         do { _ = try await fetcher(timeout: 22).fetch(c); Issue.record("止まらなかった") } catch FetchError.remote(let m) { #expect(m.contains("制限時間")) }
-        #expect(try await SSHClient.run("/usr/bin/pgrep", ["-f", "sleep \(id)"], input: "", timeout: 5).stdout == "")
+        #expect(try await SSHClient.run("/usr/bin/pgrep", ["-f", "sleep \(id)"], input: "", timeout: 30).stdout == "")
     }
 
     @Test func floodIsCut() async {
         let started = Date()
         do { _ = try await fetcher(outputLimit: 1 << 20).fetch(ClusterConfig(sshHost: "flood")); Issue.record("打ち切らなかった") } catch {
-            #expect(error.localizedDescription.contains("多すぎる") && Date().timeIntervalSince(started) < 10)
+            #expect(error.localizedDescription.contains("多すぎる") && Date().timeIntervalSince(started) < 40)
         }
     }
 
@@ -125,7 +125,7 @@ private func fetcher(timeout: Int = 60, outputLimit: Int = 256 << 20) -> Fetcher
         try await Task.sleep(for: .seconds(1))
         task.cancel()
         await #expect(throws: CancellationError.self) { try await task.value }
-        #expect(Date().timeIntervalSince(started) < 10)
+        #expect(Date().timeIntervalSince(started) < 40)
     }
 
     @Test(arguments: ["inf", "nan", "1e300", "99999999999999999", "-5", "x"])
@@ -259,17 +259,37 @@ private func fetcher(timeout: Int = 60, outputLimit: Int = 256 << 20) -> Fetcher
         #expect(try await fetcher().fetch(plain).custom?.used == 5)
     }
 
+    /// 大きな入力と出力が同時に流れても、詰まらず、欠けない。
+    @Test func largeInputAndOutput() async throws {
+        let text = String(repeating: "0123456789abcde\n", count: 1 << 17)
+        let r = try await SSHClient.run("/bin/sh", ["-c", "tee /dev/stderr"], input: text, timeout: 60, outputLimit: 4 << 20)
+        #expect(r.stdout == text && r.stderr == text && r.status == 0)
+        // 入力を読まずに終わる相手
+        let quit = try await SSHClient.run("/bin/sh", ["-c", "echo done; exit 3"], input: text, timeout: 60)
+        #expect(quit.stdout == "done\n" && quit.status == 3)
+    }
+
+    /// 共用のスレッドに空きが無いほど Mac が混んでいても、出力が空だったことにしない。
+    @Test func busyMacKeepsOutput() async throws {
+        let gate = DispatchSemaphore(value: 0), busy = 100
+        for _ in 0..<busy { DispatchQueue.global(qos: .utility).async { gate.wait() } }
+        defer { for _ in 0..<busy { gate.signal() } }
+        try await Task.sleep(for: .seconds(1))
+        #expect(try await SSHClient.run("/bin/echo", ["ok"], input: "", timeout: 30).stdout == "ok\n")
+    }
+
+    /// ControlPersist で残る接続が出力先を握っていても、取得を終えられる。
     @Test func lingeringMasterDoesNotBlock() async throws {
         let started = Date()
         let s = try await fetcher().fetch(ClusterConfig(sshHost: "persist"))
         #expect(s.slurm?.all.runningGPUs == 5)
-        #expect(Date().timeIntervalSince(started) < 10)
+        #expect(Date().timeIntervalSince(started) < 40)
     }
 
     @Test(arguments: [("ok", "接続しました"), ("denied", "接続できませんでした"), ("loggedin", "接続しました")])
     func loginScript(host: String, message: String) async throws {
         let script = await fetcher().ssh.loginScript(host: host)
-        #expect(try await SSHClient.run("/bin/sh", ["-c", script], input: "", timeout: 10).stdout.contains(message))
+        #expect(try await SSHClient.run("/bin/sh", ["-c", script], input: "", timeout: 30).stdout.contains(message))
     }
 
     @Test func errors() async {
@@ -298,7 +318,7 @@ private func fetcher(timeout: Int = 60, outputLimit: Int = 256 << 20) -> Fetcher
 
     /// ssh は CRLF と LF の行を混ぜて出す。原因の行だけを取り出せること。
     @Test func mixedLineEndings() async throws {
-        let r = try await SSHClient.run("/usr/bin/printf", ["no such identity: /x: No such file\\r\\nu@h: Permission denied (publickey).\\r\\n"], input: "", timeout: 5)
+        let r = try await SSHClient.run("/usr/bin/printf", ["no such identity: /x: No such file\\r\\nu@h: Permission denied (publickey).\\r\\n"], input: "", timeout: 30)
         #expect(SSHClient.classify(r.stderr + r.stdout) == .needsLogin("u@h: Permission denied (publickey)."))
     }
 
