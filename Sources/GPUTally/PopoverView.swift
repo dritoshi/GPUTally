@@ -140,6 +140,11 @@ private struct ClusterView: View {
                 } else if let custom = snapshot.custom {
                     CustomHero(cluster: cluster, snapshot: snapshot, usage: custom)
                 }
+                // 全体がわからない場合の理由は、上限の欄に出ている。
+                if store.config.menuBarDisplay == .percent, cluster.quota(for: snapshot) == nil, cluster.limitGPUHours == nil {
+                    Label(MenuBarContent.noPercentReason(cluster), systemImage: "info.circle")
+                        .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                }
                 ForEach(snapshot.warnings, id: \.self) { w in
                     Label(w, systemImage: "exclamationmark.triangle")
                         .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
@@ -251,7 +256,7 @@ private struct SlurmHero: View {
 
     private var title: String {
         let end = snapshot.periodEnd.map { $0 <= snapshot.fetchedAt ? String(localized: "（終了）") : "" } ?? ""
-        return String(localized: "\(Format.periodTitle(cluster))・\(Format.day(snapshot.periodStart))から\(end)")
+        return String(localized: "\(Format.periodTitle(cluster, isOver: snapshot.isPeriodOver(now: Date())))・\(Format.day(snapshot.periodStart))から\(end)")
     }
 
     private func figure(_ label: String, _ value: Double?) -> some View {
@@ -326,18 +331,34 @@ private struct QuotaMeter: View {
                 Text(quota.used > quota.limit ? "\(Format.hours(quota.used - quota.limit)) 超過" : "残り \(Format.hours(quota.limit - quota.used))")
             }
             .font(.callout)
+            LimitWarning(level: quota.level)
             if let elapsed { pace(elapsed) }
         }
     }
 
     @ViewBuilder private func pace(_ elapsed: Double) -> some View {
-        if quota.fraction >= 1 {
-            Label { Text("上限に達しています") } icon: { Image(systemName: "exclamationmark.octagon.fill").foregroundStyle(.red) }.font(.caption)
+        if quota.level != .below {
+            EmptyView()
         } else if quota.fraction > elapsed {
             Label("期間は\(Format.percent(elapsed))経過。時間より速いペースで使っています", systemImage: "hare.fill")
                 .font(.caption).foregroundStyle(.secondary)
         } else {
             Text("期間は\(Format.percent(elapsed))経過").font(.caption).foregroundStyle(.secondary)
+        }
+    }
+}
+
+/// 上限まで使ったことを知らせる。
+private struct LimitWarning: View {
+    let level: Quota.Level
+    var body: some View {
+        if level != .below {
+            Label {
+                Text(level == .over ? "上限を超えています" : "上限に達しています")
+            } icon: {
+                Image(systemName: MeterIcon.limitSymbol).foregroundStyle(.red)
+            }
+            .font(.caption)
         }
     }
 }
@@ -409,7 +430,8 @@ private struct SlurmDetail: View {
 
     var body: some View {
         let all = report.all
-        table(all)
+        // 開いたまま日付が変わっても、見出しを直す。
+        TimelineView(.everyMinute) { _ in table(all, now: Date()) }
         UsageChart(mine: report.mine, others: report.others)
         if all.byGPUType.contains(where: { $0.name != GPUCount.untyped }) { Breakdown("GPUの種類", report, \.byGPUType) }
         if all.byAccount.count > 1 { Breakdown("account", report, \.byAccount) }
@@ -418,11 +440,12 @@ private struct SlurmDetail: View {
         if !all.running.isEmpty { running(all.running) }
     }
 
-    private func table(_ all: SlurmUsage) -> some View {
+    private func table(_ all: SlurmUsage, now: Date) -> some View {
         Grid(alignment: .trailing, horizontalSpacing: 10, verticalSpacing: 4) {
             GridRow {
                 Text("").gridColumnAlignment(.leading)
-                heading("今日", "GPU時間"); heading("今月", "GPU時間"); heading("実行中", "GPU（件数）"); heading("待機中", "件")
+                heading(Format.dayHeading(report.mine.day, now: now), "GPU時間"); heading(Format.monthHeading(report.mine.day, now: now), "GPU時間")
+                heading(String(localized: "実行中"), "GPU（件数）"); heading(String(localized: "待機中"), "件")
             }
             row("自分", report.mine)
             if report.showsAll { row("全体", all) }
@@ -430,7 +453,7 @@ private struct SlurmDetail: View {
         .frame(maxWidth: .infinity)
     }
 
-    private func heading(_ name: LocalizedStringKey, _ unit: LocalizedStringKey) -> some View {
+    private func heading(_ name: String, _ unit: LocalizedStringKey) -> some View {
         VStack(alignment: .trailing, spacing: 0) {
             Text(name).font(.caption)
             Text(unit).font(.caption2)
@@ -465,8 +488,8 @@ private struct SlurmDetail: View {
                     }
                     .font(.callout)
                     // 自分とほかの人の内訳がない数字なので、どちらの色も使わない。
-                    Meter(parts: [(l.usedGPUHours / l.limitGPUHours, .secondary)], height: 5, label: "使用率",
-                          value: Format.percent(l.usedGPUHours / l.limitGPUHours))
+                    Meter(parts: [(l.quota.fraction, .secondary)], height: 5, label: "使用率", value: Format.percent(l.quota.fraction))
+                    LimitWarning(level: l.quota.level)
                 }
             }
         }
@@ -594,6 +617,8 @@ private struct UsageChart: View {
         let data = data
         let selection = hovered.flatMap { d in data.last { $0.start <= d } }
         let split = data.contains { $0.others > 0 }
+        // 棒が少ないときに太くなりすぎず、多いときに重ならない幅にする。
+        let width: MarkDimension = monthly && data.count <= 12 ? .fixed(16) : .ratio(0.75)
         VStack(alignment: .leading, spacing: 6) {
             HStack {
                 SectionTitle(monthly ? "月別のGPU時間" : "直近\(mine.daily.count)日のGPU時間")
@@ -615,13 +640,13 @@ private struct UsageChart: View {
             }
             .frame(height: 14)
             Chart(data) { b in
-                BarMark(x: .value("日付", b.start, unit: unit), y: .value("GPU時間", b.mine), width: monthly ? .fixed(16) : .ratio(0.75))
+                BarMark(x: .value("日付", b.start, unit: unit), y: .value("GPU時間", b.mine), width: width)
                     .foregroundStyle(Color.mine.opacity(selection == nil || selection == b ? 1 : 0.4))
                     .clipShape(UnevenRoundedRectangle(topLeadingRadius: b.others > 0 ? 0 : 3, topTrailingRadius: b.others > 0 ? 0 : 3))
                     .accessibilityLabel("\(label(b.start)) 自分")
                     .accessibilityValue("\(Format.hours(b.mine)) GPU時間")
                 if b.others > 0 {
-                    BarMark(x: .value("日付", b.start, unit: unit), y: .value("GPU時間", b.others), width: monthly ? .fixed(16) : .ratio(0.75))
+                    BarMark(x: .value("日付", b.start, unit: unit), y: .value("GPU時間", b.others), width: width)
                         .foregroundStyle(Color.others.opacity(selection == nil || selection == b ? 1 : 0.4))
                         .clipShape(UpperSegment(gap: b.mine > 0 ? 1.5 : 0))
                         .accessibilityLabel("\(label(b.start)) ほかの人")
@@ -629,9 +654,11 @@ private struct UsageChart: View {
                 }
             }
             .chartXAxis {
-                AxisMarks(values: labeledDates(data)) { _ in
-                    AxisValueLabel(format: monthly ? .dateTime.month(.abbreviated) : .dateTime.month(.defaultDigits).day(),
-                                   centered: monthly)
+                AxisMarks(values: labeledDates(data)) { v in
+                    AxisValueLabel(centered: monthly && data.count <= 12) {
+                        // 右端に近い年が「20…」と省略されないようにする。
+                        if let d = v.as(Date.self) { Text(d, format: dateFormat(d, data)).fixedSize() }
+                    }
                 }
             }
             .chartYAxis {
@@ -654,8 +681,21 @@ private struct UsageChart: View {
 
     /// 目盛りを付ける日付。右端に近いものはラベルが切れるので付けない。
     private func labeledDates(_ data: [Bar]) -> [Date] {
+        if monthly, data.count > 12 {
+            // 1年を超えたら、1月の位置に年を出す。3年までは7月も出す。右端に近いものは切れるので出さない。
+            let calendar = Calendar.current, years = data.count / 12 + 1, step = (years + 5) / 6
+            return data.enumerated().filter { i, b in
+                let c = calendar.dateComponents([.year, .month], from: b.start)
+                return i + data.count / 9 < data.count && (c.month == 1 && c.year! % step == 0 || c.month == 7 && data.count <= 36)
+            }.map(\.element.start)
+        }
         let step = monthly ? max((data.count + 5) / 6, 1) : 7
         return data.indices.filter { $0 % step == 0 && (monthly || $0 + 3 < data.count) }.map { data[$0].start }
+    }
+
+    private func dateFormat(_ d: Date, _ data: [Bar]) -> Date.FormatStyle {
+        guard monthly else { return .dateTime.month(.defaultDigits).day() }
+        return data.count > 12 && Calendar.current.component(.month, from: d) == 1 ? .dateTime.year() : .dateTime.month(.abbreviated)
     }
 
     private func label(_ d: Date) -> String {

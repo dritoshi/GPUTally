@@ -28,6 +28,15 @@ enum MeterIcon {
         return image
     }
 
+    static let limitSymbol = "exclamationmark.octagon.fill"
+
+    /// 上限まで使ったとき。棒は100%で止まって超えたことがわからないので、形を変える。
+    static func limitReached() -> NSImage {
+        let image = NSImage(systemSymbolName: limitSymbol, accessibilityDescription: String(localized: "上限に達しています"))!
+        image.isTemplate = true
+        return image
+    }
+
     static func plain() -> NSImage {
         let image = NSImage(systemSymbolName: "memorychip", accessibilityDescription: "GPU")!
         image.isTemplate = true

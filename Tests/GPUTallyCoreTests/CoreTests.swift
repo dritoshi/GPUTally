@@ -254,6 +254,23 @@ func job(_ id: String = "1", _ start: Date, _ end: Date?, gpus: Int, elapsed: Ti
         #expect(sum.runningGPUs == 9)
     }
 
+    @Test(arguments: [(99.999, 100, Quota.Level.below), (100, 100, .reached), (100.001, 100, .over), (0, 100, .below), (5, 1e-300, .over), (5, 0, .below)])
+    func quotaLevel(used: Double, limit: Double, expected: Quota.Level) {
+        #expect(Quota(used: used, limit: limit).level == expected)
+        #expect(SlurmLimit(account: "a", user: "", usedGPUHours: used, limitGPUHours: limit).quota.level == expected)
+    }
+
+    /// 日付や月が変わった後に、前の日の値を「今日」「今月」と呼ばないための情報。
+    @Test func snapshotKnowsItsDay() {
+        for (now, day) in [(at(2026, 12, 31, 23, 59), at(2026, 12, 31)), (at(2027, 1, 1), at(2026, 12, 31)), (at(2027, 1, 1, 0, 1), at(2027, 1, 1))] {
+            let u = Aggregator(calendar: tokyo, now: now, periodStart: at(2026, 4, 1), dailyDays: 30).aggregate(jobs: [], queue: []).usage
+            #expect(u.day == day)
+        }
+        let s = UsageSnapshot(fetchedAt: at(2026, 12, 31), periodStart: at(2026, 12, 1), periodEnd: at(2027, 1, 1))
+        #expect(!s.isPeriodOver(now: at(2026, 12, 31, 23, 59)) && s.isPeriodOver(now: at(2027, 1, 1)))
+        #expect(!UsageSnapshot(fetchedAt: at(2026, 12, 31), periodStart: at(2026, 12, 1), periodEnd: nil).isPeriodOver(now: at(2030, 1, 1)))
+    }
+
     /// 全体が見えないのに「残り」を出さない。
     @Test func quotaNeedsVisibleTotal() {
         func fraction(_ scope: UsageScope, _ v: SlurmReport.Visibility) -> Double? {

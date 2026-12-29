@@ -38,6 +38,7 @@
 "不明" = "unknown";
 "1%未満" = "<1%";
 "99%超" = ">99%";
+"9,999%超" = ">9,999%";
 
 "今年度の累積GPU時間" = "GPU hours this fiscal year";
 "今年の累積GPU時間" = "GPU hours this year";
@@ -53,6 +54,11 @@
 "残り %@" = "%@ left";
 "%@ 超過" = "%@ over";
 "上限に達しています" = "Limit reached";
+"上限を超えています" = "Over the limit";
+"上限 %@ の %@" = "%2$@ of %1$@ limit";
+"上限が未設定のため、メニューバーに割合を表示できません。スパコンの設定で入力してください。" = "The menu bar can't show a percentage because no limit is set. Enter one in the cluster's settings.";
+"全体の使用量がわからないため、メニューバーに割合を表示できません。" = "The menu bar can't show a percentage because the total usage is unknown.";
+"コマンドの出力から使用済みと上限の両方を読み取れないため、メニューバーに割合を表示できません。" = "The menu bar can't show a percentage because the command's output doesn't include both the usage and the limit.";
 "期間は%@経過" = "%@ of the period has passed";
 "期間は%@経過。時間より速いペースで使っています" = "%@ of the period has passed. Usage is ahead of pace";
 "%@がわからないため、上限とは比べていません。" = "%@ is unknown, so it isn’t compared with the limit.";

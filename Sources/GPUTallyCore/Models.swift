@@ -40,6 +40,7 @@ public struct SlurmLimit: Codable, Equatable, Identifiable, Sendable {
     public let user: String
     public let usedGPUHours: Double
     public let limitGPUHours: Double
+    public var quota: Quota { Quota(used: usedGPUHours, limit: limitGPUHours) }
     public init(account: String, user: String, usedGPUHours: Double, limitGPUHours: Double) {
         self.account = account; self.user = user
         self.usedGPUHours = usedGPUHours; self.limitGPUHours = limitGPUHours
@@ -61,6 +62,8 @@ public struct SlurmUsage: Codable, Equatable, Sendable {
     public var running: [RunningJob]
     /// 待ち行列を取得できなければ nil。
     public var pendingJobs: Int?
+    /// 「今日」の値が何日のものか。日付が変わると、次に取得するまでは前の日のまま。
+    public var day: Date? { daily.last?.start }
     public var runningGPUs: Int { SlurmParser.sum(running.map(\.gpus)) ?? .max }
 
     public init(totalGPUHours: Double = 0, todayGPUHours: Double = 0, monthGPUHours: Double = 0,
@@ -197,6 +200,9 @@ public struct UsageSnapshot: Codable, Equatable, Sendable {
         self.slurm = slurm; self.custom = custom; self.warnings = warnings
     }
 
+    /// 取得した後に、月や年度が替わっているか。
+    public func isPeriodOver(now: Date) -> Bool { periodEnd.map { $0 <= now } ?? false }
+
     /// 期間のうち経過した割合。終わりが決まっていなければ nil。
     public var elapsedFraction: Double? {
         guard let end = periodEnd, end > periodStart else { return nil }
@@ -209,6 +215,10 @@ public struct Quota: Equatable, Sendable {
     public let used: Double
     public let limit: Double
     public var fraction: Double { limit > 0 ? used / limit : 0 }
+    public init(used: Double, limit: Double) { self.used = used; self.limit = limit }
+
+    public enum Level: Sendable { case below, reached, over }
+    public var level: Level { limit <= 0 || used < limit ? .below : used > limit ? .over : .reached }
 }
 
 extension ClusterConfig {

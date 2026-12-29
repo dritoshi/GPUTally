@@ -65,35 +65,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func updateStatusItem() {
         guard let button = statusItem.button else { return }
-        let cluster = store.selected
-        let state = cluster.map { store.state($0.id) }
-        let snapshot = state?.snapshot
-        let quota = cluster.flatMap { c in snapshot.flatMap(c.quota(for:)) }
-
-        button.image = quota.map { MeterIcon.meter(used: $0.fraction, elapsed: snapshot?.elapsedFraction) } ?? MeterIcon.plain()
+        let content = MenuBarContent(store)
+        button.image = content.image
+        button.title = content.title
+        button.toolTip = content.toolTip
         // 最新でない数字は薄く表示する。
-        button.appearsDisabled = state?.error != nil
-
-        var title = ""
-        if let snapshot {
-            switch store.config.menuBarDisplay {
-            case .iconOnly: break
-            case .used:
-                if let cluster, let s = snapshot.slurm { title = s.total(for: cluster.scope).map { Format.hours($0) + "h" } ?? "—" }
-                else if let v = snapshot.custom.flatMap({ $0.used ?? $0.remaining }) { title = Format.hours(v) }
-            case .percent: title = quota.map { Format.percent($0.fraction) } ?? ""
-            case .runningGPUs: if let cluster, let s = snapshot.slurm { title = "\(s.runningGPUs(for: cluster.scope).map(String.init) ?? "—") GPU" }
-            }
-        }
-        button.title = title
-        button.toolTip = cluster.map { c in
-            let status = ConnectionStatus(store.state(c.id), isOffline: store.isOffline).title
-            let last = snapshot.map { String(localized: "最終更新 \(Format.time($0.fetchedAt))") } ?? String(localized: "未取得")
-            let usage = snapshot?.slurm.map { r in
-                String(localized: "自分 \(Format.hours(r.mine.totalGPUHours)) / 全体 \(r.wholeTotal.map(Format.hours) ?? String(localized: "不明")) GPU時間")
-            }
-            return [c.displayName, usage, status, last].compactMap { $0 }.joined(separator: "\n")
-        } ?? "GPUTally"
+        button.appearsDisabled = store.selected.map { store.state($0.id).error != nil } ?? false
     }
 
     @objc private func togglePopover() {

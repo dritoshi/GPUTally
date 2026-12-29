@@ -6,7 +6,10 @@ enum Format {
         v.formatted(.number.precision(.fractionLength(v < 1000 ? 1 : 0)))
     }
 
-    static func percent(_ f: Double) -> String { rounded(f * 100, .down) + "%" }
+    /// 上限が極端に小さいと何百桁にもなるので、画面に収まるところで止める。
+    static func percent(_ f: Double) -> String {
+        f < 100 ? rounded(f * 100, .down) + "%" : String(localized: "9,999%超")
+    }
 
     /// 小数点以下を丸める。Int に変換すると、桁の大きすぎる値で落ちる。
     private static func rounded(_ v: Double, _ rule: FloatingPointRoundingRule) -> String {
@@ -51,8 +54,20 @@ enum Format {
             .units(allowed: units, width: .narrow, zeroValueUnits: .show(length: 1), fractionalPart: .hide(rounded: .down)))
     }
 
-    /// 期間の累積の見出し。
-    static func periodTitle(_ c: ClusterConfig) -> String {
+    /// 「今日」の列の見出し。日付が変わった後は、値が何日のものかを出す。
+    static func dayHeading(_ day: Date?, now: Date) -> String {
+        guard let day, !Calendar.current.isDate(day, inSameDayAs: now) else { return String(localized: "今日") }
+        return day.formatted(.dateTime.month(.defaultDigits).day())
+    }
+
+    static func monthHeading(_ day: Date?, now: Date) -> String {
+        guard let day, !Calendar.current.isDate(day, equalTo: now, toGranularity: .month) else { return String(localized: "今月") }
+        return day.formatted(.dateTime.month(.abbreviated))
+    }
+
+    /// 期間の累積の見出し。取得した後に月や年度が替わっていれば、「今月」「今年度」とは呼ばない。
+    static func periodTitle(_ c: ClusterConfig, isOver: Bool) -> String {
+        if isOver { return String(localized: "累積GPU時間") }
         switch c.periodKind {
         case .month: return String(localized: "今月の累積GPU時間")
         case .fiscalYear: return c.fiscalStartMonth == 1 ? String(localized: "今年の累積GPU時間") : String(localized: "今年度の累積GPU時間")

@@ -22,7 +22,7 @@ What it shows:
 - Cumulative GPU hours for a period (fiscal year, month, or since a date you choose), with your own usage next to the whole account's
 - GPU hours today and this month, GPUs running now, and pending jobs, for you and for the account
 - Daily and monthly charts, plus breakdowns by GPU type, account, and user, with your share in its own color
-- Usage against a limit, compared with how much of the period has passed
+- Usage against a limit, compared with how much of the period has passed; the menu bar icon changes once you reach the limit
 - Whether the cluster can be reached, when the data was last updated, and when the next update is due
 
 ## Install
