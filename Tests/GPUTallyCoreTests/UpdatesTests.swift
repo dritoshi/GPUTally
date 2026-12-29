@@ -9,7 +9,7 @@ import Testing
     @Test(arguments: [
         ("0.2.0", "0.1.0", true), ("0.10.0", "0.9.9", true), ("1.0", "0.99.99", true), ("1.0.1", "1.0", true),
         ("0.1.0", "0.1.0", false), ("1.0", "1.0.0", false), ("0.1.9", "0.2.0", false), ("0.9", "0.10", false),
-        ("next", "0.1.0", false), ("", "0.1.0", false), ("0.2.0-beta", "0.1.0", false), ("0.2.0", "開発版", false),
+        ("next", "0.1.0", false), ("", "0.1.0", false), ("0.2.0-beta", "0.1.0", false), ("+1.0", "0.1.0", false), ("0.2.0", "開発版", false),
     ])
     func newer(version: String, current: String, expected: Bool) { #expect(Updates.isNewer(version, than: current) == expected) }
 
@@ -18,10 +18,12 @@ import Testing
         #expect(try Updates.parse(json("0.2.0", page)).version == "0.2.0")
     }
 
-    /// 応答のリンクはそのまま開くので、ほかの場所を指していたら使わない。
-    @Test(arguments: ["https://example.com/dritoshi/GPUTally/releases", "https://github.com/someone/GPUTally/releases/tag/v9",
-                      "https://github.com/dritoshi/GPUTally-fake/releases", "file:///Applications/"])
-    func rejectsOtherLinks(link: String) { #expect(throws: Updates.Failure.unreadable) { try Updates.parse(json("v9.0.0", link)) } }
+    /// 応答のリンクは使わず、必ずこのレポジトリのページを開く。
+    @Test(arguments: ["https://example.com/dritoshi/GPUTally/releases", "https://github.com/dritoshi/GPUTally/../../evil/repo", "file:///Applications/"])
+    func ignoresLinks(link: String) throws {
+        #expect(try Updates.parse(json("v9.0.0", link)).page.absoluteString == "https://github.com/dritoshi/GPUTally/releases/tag/v9.0.0")
+        #expect(throws: Updates.Failure.unreadable) { try Updates.parse(json("v9/../../../../evil", link)) }
+    }
 
     @Test func rejectsUnreadable() {
         #expect(throws: Updates.Failure.unreadable) { try Updates.parse(Data("<html>".utf8)) }

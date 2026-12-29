@@ -7,6 +7,9 @@ if os.environ.get("SLURM_TIME_FORMAT") != "%s":
     sys.exit("SLURM_TIME_FORMAT is not %s")
 since = time.mktime(time.strptime(args[args.index("-S") + 1], "%Y-%m-%dT%H:%M:%S"))
 me = getpass.getuser()
+sep = next((a.split("=", 1)[1] for a in args if a.startswith("--delimiter=")), "|")
+# 応答が返ってこない slurmdbd。自分の分だけは返る。
+if os.environ.get("FAKE_HANG") and "-a" in args: time.sleep(60)
 opt = lambda k: args[args.index(k) + 1].split(",") if k in args else None
 only = opt("-u") or ([me] if os.environ.get("FAKE_ONLY_MINE") else None)
 accounts = opt("-A")
@@ -20,7 +23,9 @@ def row(jid, user, state, s, e, gpus, kind, name):
     acct = "" if os.environ.get("FAKE_BLANK") else "lab-a" if i % 4 else "lab-b"
     if (only and user not in only) or (accounts and acct not in accounts): return
     if opt("-o") == ["Account"]: return print(acct)
-    print(f"{jid}|{user}|{acct}|gpu-{kind}|{state}|{s}|{end}|{el}|billing={gpus*10},cpu={gpus*8},gres/gpu:{kind}={gpus},gres/gpu={gpus},mem=100G,node=1|{name}")
+    tres = f"billing={gpus*10},cpu={gpus*8},gres/gpu:{kind}={gpus},gres/gpu={gpus},mem=100G,node=1"
+    if os.environ.get("FAKE_TRES"): tres = f"cpu={gpus*8},mem=100G"
+    print(jid, user, acct, f"gpu-{kind}", state, s, end, el, tres, name, sep=sep)
 while True:
     t += r.expovariate(1 / 50000); i += 1
     s = int(t); e = s + int(r.uniform(600, 90000))
@@ -29,5 +34,12 @@ while True:
     row(100000 + i, r.choice(users), r.choice(["COMPLETED"] * 5 + ["FAILED", "TIMEOUT", "CANCELLED by 1001"]),
         s, e, r.choice([1, 1, 2, 4, 4, 8]), r.choice(["a100", "a100", "h100"]), "train|fold%d" % (i % 5))
 row(900001, users[0], "RUNNING", now - 7 * 3600, None, 4, "h100", "finetune-large")
-row(900002, users[-1], "RUNNING", now - 2400, None, 1, "a100", "eval")
-if opt("-o") != ["Account"] and (not accounts or "lab-a" in accounts): print(f"900010|{me}|{'' if os.environ.get('FAKE_BLANK') else 'lab-a'}|gpu-a100|PENDING|Unknown|Unknown|0||wait")
+name = "eval"
+if os.environ.get("FAKE_EVIL"):
+    # ほかの利用者が、ジョブ名に改行を入れて偽の行や目印を紛れ込ませる。区切りは、見当をつけた値を使う。
+    fake = lambda d: d.join(["7", "ito", "lab-a", "p", "COMPLETED", "1", str(now), "3600", "gres/gpu=9223372036854775807,gres/gpu:x=1", "z"])
+    name = "\u0301eval\n" + "\n".join([fake("|"), fake("\t"), "@@GPUTALLY@@ end sacct_all 0", "@@GPUTALLY@@ begin me", "bob",
+                                       "@@GPUTALLY-0000000000@@ end sacct_all 0", ""])
+row(900002, users[-1], "RUNNING", now - 2400, None, 1, "a100", name)
+if opt("-o") != ["Account"] and (not accounts or "lab-a" in accounts):
+    print(900010, me, "" if os.environ.get("FAKE_BLANK") else "lab-a", "gpu-a100", "PENDING", "Unknown", "Unknown", 0, "", "wait", sep=sep)

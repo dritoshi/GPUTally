@@ -74,7 +74,7 @@ public struct Diagnoser: Sendable {
             let agent = count == nil ? String(localized: "ssh-agentに接続できません") : String(localized: "ssh-agentに鍵がありません")
             if let file = files.first {
                 return step(.warning, String(localized: "\(agent)。鍵ファイル \(file) を使います"),
-                            String(localized: "鍵にパスフレーズがある場合は、先に ssh-add --apple-use-keychain \(file) を実行してください"))
+                            String(localized: "鍵にパスフレーズがある場合は、先に ssh-add --apple-use-keychain \(RemoteScript.word(file)) を実行してください"))
             }
             return step(.warning, String(localized: "\(agent)。鍵ファイルも見つかりません"),
                         String(localized: "鍵認証を使う場合は、~/.ssh/config の IdentityFile か IdentityAgent を確認してください"))

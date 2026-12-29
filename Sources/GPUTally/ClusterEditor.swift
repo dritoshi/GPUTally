@@ -138,9 +138,9 @@ struct ClusterEditor: View {
             VStack(alignment: .leading, spacing: 12) {
                 GuideStep(1, "必要ならVPNに接続します", "いつものVPNアプリでつないでください。GPUTallyはVPNを操作しません。")
                 GuideStep(2, "ターミナルからパスワードなしで入れるか確かめます", "GPUTallyは同じ鍵と ~/.ssh/config を使います。",
-                          command: "ssh \(draft.sshHost.isEmpty ? String(localized: "接続先") : draft.sshHost)")
+                          command: "ssh \(draft.hostError() != nil ? String(localized: "接続先") : RemoteScript.word(draft.sshHost))")
                 GuideStep(3, "鍵にパスフレーズがあれば、ssh-agentに登録します", "GPUTallyはパスフレーズを尋ねません。",
-                          command: "ssh-add --apple-use-keychain \(keyFile)")
+                          command: "ssh-add --apple-use-keychain \(RemoteScript.word(keyFile))")
                 GuideStep(4, "パスワードやワンタイムパスワードが必要な場合",
                           "「ターミナルでログイン」で一度認証すると、その接続が続く間は自動で更新します。")
             }
@@ -246,7 +246,7 @@ struct ClusterEditor: View {
             accountCache[key] = try await Fetcher(ssh: store.ssh).accounts(target)
             if draft.connectionKey == key { accountsError = nil }
         } catch {
-            if draft.connectionKey == key { accountsError = error.localizedDescription }
+            if draft.connectionKey == key, !(error is CancellationError) { accountsError = error.localizedDescription }
         }
     }
 
@@ -356,11 +356,7 @@ struct ClusterEditor: View {
             steps = []
             return
         }
-        var unaffected = old
-        unaffected.name = new.name
-        unaffected.limitGPUHours = new.limitGPUHours
-        unaffected.scope = new.scope
-        guard unaffected != new, let i = steps.firstIndex(where: { $0.kind == .usage }),
+        guard !old.fetchesSame(as: new), let i = steps.firstIndex(where: { $0.kind == .usage }),
               [.ok, .warning, .failed].contains(steps[i].status) else { return }
         steps[i].status = .pending
         steps[i].detail = String(localized: "設定を変えたので、まだ確認していません")

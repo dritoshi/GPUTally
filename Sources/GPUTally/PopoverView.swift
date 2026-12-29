@@ -353,13 +353,14 @@ private struct Meter: View {
     var body: some View {
         GeometryReader { g in
             let shown = parts.filter { $0.fraction > 0 }
-            let gap: CGFloat = 2, scale = max(shown.reduce(0) { $0 + $1.fraction }, 1)
+            // 上限が極端に小さいと割合が無限大になり、幅を計算できない。
+            let gap: CGFloat = 2, scale = min(max(shown.reduce(0) { $0 + $1.fraction }, 1), .greatestFiniteMagnitude)
             let width = g.size.width - gap * CGFloat(max(shown.count - 1, 0))
             ZStack(alignment: .leading) {
                 Rectangle().fill(.quaternary)
                 HStack(spacing: gap) {
                     ForEach(shown.indices, id: \.self) { i in
-                        Rectangle().fill(shown[i].color).frame(width: max(width * shown[i].fraction / scale, 2))
+                        Rectangle().fill(shown[i].color).frame(width: max(width * min(shown[i].fraction / scale, 1), 2))
                     }
                 }
             }
@@ -445,7 +446,7 @@ private struct SlurmDetail: View {
                 Text(Format.hours(u.todayGPUHours))
                 Text(Format.hours(u.monthGPUHours))
                 Text("\(u.runningGPUs)（\(u.running.count)）")
-                Text("\(u.pendingJobs)")
+                Text(u.pendingJobs.map { "\($0)" } ?? "—")
             }
             .font(.body.weight(.semibold)).monospacedDigit().lineLimit(1)
         }

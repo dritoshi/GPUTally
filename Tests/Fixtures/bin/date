@@ -1,4 +1,5 @@
 #!/bin/bash
 # GNU date の「-d @エポック秒」を macOS の date で再現する。
 if [ "$1" = "-d" ]; then exec /bin/date -r "${2#@}" "$3"; fi
+[ -n "$FAKE_CLOCK" ] && { echo "$FAKE_CLOCK"; exit 0; }
 exec /bin/date "$@"

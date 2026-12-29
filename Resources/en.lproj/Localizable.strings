@@ -87,6 +87,7 @@
 "更新できています" = "Up to date";
 "Macがネットワークにつながっていません" = "This Mac is offline";
 "スパコンに届きません" = "Can’t reach the cluster";
+"スパコンの応答がありません" = "The cluster isn’t responding";
 "認証が必要です" = "Login required";
 "ホスト鍵が変わっています" = "The host key has changed";
 "ホスト鍵の確認が必要です" = "Host key needs to be verified";
@@ -94,10 +95,14 @@
 "使用量を取得できません" = "Couldn’t get your usage";
 "Wi-Fiなどの接続を確認してください。" = "Check your Wi-Fi or network connection.";
 "VPNが切れている可能性があります。VPNに接続すると自動で更新します。" = "Your VPN may be disconnected. GPUTally refreshes automatically once it’s connected.";
+"スパコンが混んでいるか、途中でVPNが切れた可能性があります。" = "The cluster may be busy, or your VPN may have disconnected partway through.";
 "鍵がssh-agentに入っているか確認してください。パスワードやワンタイムパスワードが必要なら、ターミナルでログインします。" = "Check that your key is in ssh-agent. If the cluster needs a password or one-time code, log in with Terminal.";
 "なりすましの可能性もあります。センターからホスト鍵変更の案内が出ていないか確認してください。" = "Someone could be impersonating the cluster. Check whether your computing center has announced a new host key.";
 "初めて接続するホストです。ターミナルでログインし、ホスト鍵を確認してください。" = "This is your first connection to this host. Log in with Terminal and verify the host key.";
 "設定画面で内容を直してください。" = "Fix it in Settings.";
+"設定ファイルを読み取れませんでした" = "Couldn’t Read the Settings File";
+"設定が空の状態で始めます。元のファイルは、同じフォルダーの %@ に残しました。" = "GPUTally is starting with empty settings. The original file was kept as %@ in the same folder.";
+"元のファイルを上書きしないよう、終了するまで設定の変更を保存しません。" = "To avoid overwriting the original file, changes to settings won’t be saved until you quit.";
 "接続先か、使用量のコマンドに問題があります。" = "There’s a problem with the host or the usage command.";
 
 /* 設定 */
@@ -280,22 +285,26 @@
 "終了時刻が記録されていないのにキューに無いジョブ %lld 件を集計から除きました" = "Jobs left out because they have no end time but aren’t in the queue: %lld";
 "sacctの %lld 行を読み取れず、集計に含めていません" = "Lines from sacct that couldn’t be read and aren’t counted: %lld";
 "squeueを実行できず、待機中のジョブ数は不明です" = "squeue couldn’t run, so the number of pending jobs is unknown";
-"ほかの人の待機中のジョブ数は取得できません。全体の待機中は自分の分だけです" = "Other people’s pending jobs can’t be read. Pending under All counts only yours";
+"ほかの人の待機中のジョブを取得できないため、全体の待機中は不明です" = "Other people’s pending jobs can’t be read, so Pending under All is unknown";
 "このSlurmはGPUを使用量として記録していないため、GPU時間を計算できません" = "This cluster’s Slurm doesn’t record GPU usage, so GPU hours can’t be calculated";
-"コマンドの出力が正規表現に一致しません。出力:\n%@" = "The command’s output doesn’t match the regular expression. Output:\n%@";
+"このSlurmがGPUの使用量を記録しているかを確認できませんでした。記録していない場合も0と表示されます" = "GPUTally couldn’t check whether this cluster’s Slurm records GPU usage. If it doesn’t, usage is shown as 0";
+"sshareで確認できないため、Slurmに設定された上限は不明です" = "Limits set in Slurm are unknown because they couldn’t be read from sshare";
+"コマンドの出力から数値を読み取れません。正規表現を確認してください。出力:\n%@" = "No numbers could be read from the command’s output. Check the regular expression. Output:\n%@";
 "所属するaccountが見つからず、期間内に自分のジョブも無いため、全体は集計していません" = "You have no account and no jobs in this period, so only your usage is shown";
 "所属するaccountを取得できないため、自分の分だけを表示しています。設定でaccountを入力してください" = "Your accounts couldn’t be read, so only your usage is shown. Enter an account in Settings";
-"%@の取得に%lld秒以上かかったため、自分の分だけを表示しています。" = "%@ took more than %lld seconds to read, so only your usage is shown. ";
+"%@の取得が制限時間（%lld秒）内に終わらなかったため、自分の分だけを表示しています。" = "%@ couldn’t be read within the time limit (%lld seconds), so only your usage is shown. ";
 "設定でaccountを絞ると取得できることがあります" = "Choosing fewer accounts in Settings may help";
 "%@を取得できないため、自分の分だけを表示しています。\n" = "%@ couldn’t be read, so only your usage is shown.\n";
 "Slurmのコマンド" = "The Slurm command";
 "%@が見つかりません。設定の「事前コマンド」で module load などを指定してください。\n%@" = "%@ wasn’t found. In Settings, use “Setup command” to run module load or similar.\n%@";
 "%@が失敗しました。\n%@" = "%@ failed.\n%@";
+"%@が制限時間内に終わりませんでした。スパコンが混んでいる可能性があります。" = "%@ didn’t finish within the time limit. The cluster may be busy.";
+"スパコンからの出力が多すぎるため、読み取りを中止しました" = "The cluster sent too much output, so GPUTally stopped reading it";
 "この期間に、ほかの人はGPUを使っていません。" = "Nobody else has used GPUs in this period.";
 "ほかの人のジョブを非公開にしているスパコンです。全体には、見えている分だけを含みます。" = "This cluster hides other people’s jobs. The total includes only the ones you can see.";
 "ほかの人の分は1時間ごとの集計（sreport）で、直近の分を含みません。" = "Other people’s usage comes from hourly totals (sreport), so the latest isn’t included.";
 "ほかの人のジョブを非公開にしているスパコンのため、%@は集計できません。" = "%@ isn’t available because this cluster hides other people’s jobs.";
-"ほかの人のジョブは1件も見つかりません。非公開になっている可能性もあります。" = "No jobs from other people were found. The cluster may be hiding them.";
+"ほかの人のジョブが1件も見つからず、非公開なのかも確認できないため、%@は不明です。" = "%@ is unknown. No jobs from other people were found, and GPUTally couldn’t check whether the cluster hides them.";
 "%lld秒以内に応答がありませんでした" = "No response within %lld seconds";
 "ホスト鍵が以前の記録と違います" = "The host key doesn’t match the one on record";
 "sshが理由を示さずに終了しました" = "ssh quit without giving a reason";

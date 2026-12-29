@@ -6,8 +6,8 @@ import Testing
 private let fixtures = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
     .appendingPathComponent("Fixtures")
 
-private func fetcher(timeout: Int = 30) -> Fetcher {
-    Fetcher(ssh: SSHClient(executable: fixtures.appendingPathComponent("fake-ssh").path, timeout: timeout))
+private func fetcher(timeout: Int = 60, outputLimit: Int = 256 << 20) -> Fetcher {
+    Fetcher(ssh: SSHClient(executable: fixtures.appendingPathComponent("fake-ssh").path, timeout: timeout, outputLimit: outputLimit))
 }
 
 /// 本物の ssh の代わりに手元の bash でスクリプトを実行し、取得から集計までを通す。
@@ -37,7 +37,7 @@ private func fetcher(timeout: Int = 30) -> Fetcher {
         #expect(r.visibility == expected)
         #expect(r.mine.runningGPUs == 4 && r.mine.totalGPUHours > 0)
         #expect((r.others.totalGPUHours > 0) == (host == "coordinator"))
-        #expect(r.showsAll == !["private", "sharedslow", "noaccounts"].contains(host))
+        #expect(r.showsAll == ["coordinator", "solo"].contains(host))
         #expect((r.note == nil) == (expected == .unavailable))
         #expect(s.warnings.count == (expected == .unavailable ? 1 : 0))
         if host == "sharedslow" { #expect(s.warnings[0].contains("60秒")) }
@@ -69,6 +69,82 @@ private func fetcher(timeout: Int = 30) -> Fetcher {
         #expect(r.note?.contains("集計できません") == true && r.mine.totalGPUHours > 0)
     }
 
+    /// 公開かどうかを確かめられず、ほかの人のジョブも見えないなら、sreport の合計を使う。それも無ければ不明とする。
+    @Test func unknownVisibility() async throws {
+        let c = ClusterConfig(sshHost: "noconfig", scope: .account)
+        let r = try #require(try await fetcher().fetch(c).slurm), h = try #require(r.hourly)
+        #expect(h.others > 0 && r.wholeTotal == r.mine.totalGPUHours + h.others && r.runningGPUs(for: .account) == nil)
+        let none = try #require(try await fetcher().fetch(ClusterConfig(sshHost: "noconfigreport")).slurm)
+        #expect(none.visibility == .unknown && none.wholeTotal == nil && none.note?.contains("不明") == true)
+    }
+
+    /// ほかの利用者がジョブ名に何を入れても、数字や名前は変わらない。
+    @Test func jobNamesCannotForge() async throws {
+        let s = try await fetcher().fetch(ClusterConfig(sshHost: "evil")), ok = try await fetcher().fetch(ClusterConfig(sshHost: "ok"))
+        let r = try #require(s.slurm), open = try #require(ok.slurm)
+        #expect(r.user == NSUserName() && s.warnings == [] && r.all.runningGPUs == 5)
+        #expect(r.all.byUser.map(\.name) == open.all.byUser.map(\.name))
+        #expect(abs(r.all.totalGPUHours - open.all.totalGPUHours) < 0.05)
+    }
+
+    /// 目印と区切りは、取得のたびに、しかも sacct ごとに変わる。
+    @Test func tokensDiffer() {
+        let c = ClusterConfig(sshHost: "ok"), period = (at(2026, 4, 1), nil as Date?)
+        let a = RemoteScript.slurm(c, queryStart: Date(), period: period, limit: 1), b = RemoteScript.slurm(c, queryStart: Date(), period: period, limit: 1)
+        #expect(Set([a.script.marker, b.script.marker, a.delimiters.mine, a.delimiters.all, b.delimiters.mine, b.delimiters.all]).count == 6)
+    }
+
+    /// 応答しないコマンドがあっても、それまでに取れた自分の分は表示する。
+    @Test func hangingCommandKeepsMine() async throws {
+        let s = try await fetcher(timeout: 28).fetch(ClusterConfig(sshHost: "hang"))
+        #expect(s.slurm?.visibility == .unavailable && s.slurm!.mine.totalGPUHours > 0 && s.slurm?.wholeTotal == nil)
+        #expect(s.warnings.count == 1 && s.warnings[0].contains("制限時間"))
+    }
+
+    /// 時間切れになったら、スパコン側で動いているコマンドを、中で起動したものまで止める。
+    @Test(arguments: [("", "sleep ID | cat"), ("sleep ID", "echo 1"), ("trap '' TERM", "sleep ID; sleep ID")])
+    func hangingCommandIsStopped(setup: String, command: String) async throws {
+        let id = "31.\(Int.random(in: 100_000...999_999))"
+        func fill(_ s: String) -> String { s.replacingOccurrences(of: "ID", with: id) }
+        let c = ClusterConfig(sshHost: "ok", kind: .custom, setupCommand: fill(setup), customCommand: fill(command), customPattern: "(?<used>.)")
+        do { _ = try await fetcher(timeout: 22).fetch(c); Issue.record("止まらなかった") } catch FetchError.remote(let m) { #expect(m.contains("制限時間")) }
+        #expect(try await SSHClient.run("/usr/bin/pgrep", ["-f", "sleep \(id)"], input: "", timeout: 5).stdout == "")
+    }
+
+    @Test func floodIsCut() async {
+        let started = Date()
+        do { _ = try await fetcher(outputLimit: 1 << 20).fetch(ClusterConfig(sshHost: "flood")); Issue.record("打ち切らなかった") } catch {
+            #expect(error.localizedDescription.contains("多すぎる") && Date().timeIntervalSince(started) < 10)
+        }
+    }
+
+    /// 取り消したら、時間切れを待たずに ssh も終わる。
+    @Test func cancelStopsCommand() async throws {
+        let started = Date()
+        let task = Task { try await fetcher().fetch(ClusterConfig(sshHost: "slow")) }
+        try await Task.sleep(for: .seconds(1))
+        task.cancel()
+        await #expect(throws: CancellationError.self) { try await task.value }
+        #expect(Date().timeIntervalSince(started) < 10)
+    }
+
+    @Test(arguments: ["inf", "nan", "1e300", "99999999999999999", "-5", "x"])
+    func brokenClock(value: String) async {
+        do { _ = try await fetcher().fetch(ClusterConfig(sshHost: "clock-\(value)")); Issue.record("\(value)") } catch {
+            #expect(error.localizedDescription.contains("現在時刻"))
+        }
+    }
+
+    /// わからないことを、0や空欄で済ませない。
+    @Test func unknownsAreShown() async throws {
+        await #expect(throws: FetchError.self) { try await fetcher().fetch(ClusterConfig(sshHost: "nogpu")) }
+        #expect(try await fetcher().fetch(ClusterConfig(sshHost: "maybegpu")).warnings.contains { $0.contains("記録しているか") })
+        let share = try await fetcher().fetch(ClusterConfig(sshHost: "noshare"))
+        #expect(share.warnings.count == 1 && share.warnings[0].contains("sshare") && share.slurm?.limits == [])
+        let queue = try await fetcher().fetch(ClusterConfig(sshHost: "noqueue"))
+        #expect(queue.slurm?.mine.pendingJobs == nil && queue.slurm?.all.pendingJobs == nil && queue.warnings.count == 1)
+    }
+
     /// account を使っていないスパコンでは、全利用者を全体とする。
     @Test func clusterWithoutAccounts() async throws {
         let s = try await fetcher().fetch(ClusterConfig(sshHost: "noacct"))
@@ -98,8 +174,8 @@ private func fetcher(timeout: Int = 30) -> Fetcher {
     @Test func sreportOnlyWhenHidden() async throws {
         func sections(_ host: String) async throws -> [String: RemoteScript.Section] {
             let c = ClusterConfig(sshHost: host)
-            let script = RemoteScript.slurm(c, queryStart: at(2026, 4, 1), period: (at(2026, 4, 1), at(2026, 6, 1)), now: at(2026, 12, 29))
-            return RemoteScript.sections(try await fetcher().ssh.run(host: host, script: script).stdout)
+            let script = RemoteScript.slurm(c, queryStart: at(2026, 4, 1), period: (at(2026, 4, 1), at(2026, 6, 1)), now: at(2026, 12, 29), limit: 60).script
+            return script.sections(try await fetcher().ssh.run(host: host, script: script.text).stdout)
         }
         #expect(try await sections("ok")["sreport"] == nil)
         #expect(try await sections("hiddenqueue")["sreport"] == nil)
@@ -114,7 +190,7 @@ private func fetcher(timeout: Int = 30) -> Fetcher {
     @Test func hiddenQueueKeepsRunningJobs() async throws {
         let s = try await fetcher().fetch(ClusterConfig(sshHost: "hiddenqueue"))
         #expect(s.slurm?.others.runningGPUs == 1)
-        #expect(s.warnings.count == 1 && s.warnings[0].contains("待機中"))
+        #expect(s.warnings.count == 1 && s.warnings[0].contains("待機中") && s.slurm?.mine.pendingJobs == 1 && s.slurm?.all.pendingJobs == nil)
     }
 
     @Test func narrowsToChosenAccount() async throws {
@@ -125,7 +201,7 @@ private func fetcher(timeout: Int = 30) -> Fetcher {
     /// PrivateData 以外の設定（パスワードなど）は手元に送らない。
     @Test func sendsOnlyPrivateData() async throws {
         let c = ClusterConfig(sshHost: "private")
-        let r = try await fetcher().ssh.run(host: c.sshHost, script: RemoteScript.slurm(c, queryStart: Date(), period: (Date(), nil)))
+        let r = try await fetcher().ssh.run(host: c.sshHost, script: RemoteScript.slurm(c, queryStart: Date(), period: (Date(), nil), limit: 60).script.text)
         #expect(!r.stdout.contains("secret") && r.stdout.contains("dbd=accounts,jobs"))
     }
 
@@ -167,6 +243,22 @@ private func fetcher(timeout: Int = 30) -> Fetcher {
         #expect(try await fetcher().fetch(c).custom?.remaining == 75)
     }
 
+    /// 取得コマンドの中でどう囲んでも、グループ名はコマンドとして実行されない。ふつうの名前はどの囲み方でも使える。
+    @Test(arguments: ["{group}", "\"{group}\"", "'{group}'", "\"x{group}\"", "$(echo {group})"])
+    func groupNameIsNotExecuted(use: String) async throws {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("gputally-\(UUID())").path
+        func fetch(_ name: String) async throws -> CustomUsage? {
+            try await fetcher().fetch(ClusterConfig(sshHost: "ok", kind: .custom, accounts: [name], customCommand: "echo \(use) 5; true",
+                                                    customPattern: #" (?<used>\d+)$"#)).custom
+        }
+        for name in ["$(touch \(file))", "`touch \(file)`", "x'; touch \(file); '", "x\"; touch \(file); \"", "x; touch \(file)"] {
+            #expect(try await fetch(name)?.used == 5)
+            #expect(!FileManager.default.fileExists(atPath: file))
+        }
+        let plain = ClusterConfig(sshHost: "ok", kind: .custom, accounts: ["lab-1"], customCommand: "echo \(use)=5", customPattern: #"^x?{group}=(?<used>\d+)$"#)
+        #expect(try await fetcher().fetch(plain).custom?.used == 5)
+    }
+
     @Test func lingeringMasterDoesNotBlock() async throws {
         let started = Date()
         let s = try await fetcher().fetch(ClusterConfig(sshHost: "persist"))
@@ -174,14 +266,14 @@ private func fetcher(timeout: Int = 30) -> Fetcher {
         #expect(Date().timeIntervalSince(started) < 10)
     }
 
-    @Test(arguments: [("ok", "接続しました"), ("denied", "接続できませんでした")])
+    @Test(arguments: [("ok", "接続しました"), ("denied", "接続できませんでした"), ("loggedin", "接続しました")])
     func loginScript(host: String, message: String) async throws {
         let script = await fetcher().ssh.loginScript(host: host)
         #expect(try await SSHClient.run("/bin/sh", ["-c", script], input: "", timeout: 10).stdout.contains(message))
     }
 
     @Test func errors() async {
-        func error(_ host: String, timeout: Int = 30) async -> FetchError? {
+        func error(_ host: String, timeout: Int = 60) async -> FetchError? {
             do { _ = try await fetcher(timeout: timeout).fetch(ClusterConfig(sshHost: host)); return nil }
             catch { return error as? FetchError }
         }

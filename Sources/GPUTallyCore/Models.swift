@@ -59,13 +59,14 @@ public struct SlurmUsage: Codable, Equatable, Sendable {
     public var byAccount: [NamedHours]
     public var byUser: [NamedHours]
     public var running: [RunningJob]
-    public var pendingJobs: Int
-    public var runningGPUs: Int { running.reduce(0) { $0 + $1.gpus } }
+    /// 待ち行列を取得できなければ nil。
+    public var pendingJobs: Int?
+    public var runningGPUs: Int { SlurmParser.sum(running.map(\.gpus)) ?? .max }
 
     public init(totalGPUHours: Double = 0, todayGPUHours: Double = 0, monthGPUHours: Double = 0,
                 daily: [BucketHours] = [], monthly: [BucketHours] = [], byGPUType: [NamedHours] = [],
                 byAccount: [NamedHours] = [], byUser: [NamedHours] = [], running: [RunningJob] = [],
-                pendingJobs: Int = 0) {
+                pendingJobs: Int? = 0) {
         self.totalGPUHours = totalGPUHours; self.todayGPUHours = todayGPUHours; self.monthGPUHours = monthGPUHours
         self.daily = daily; self.monthly = monthly; self.byGPUType = byGPUType; self.byAccount = byAccount
         self.byUser = byUser; self.running = running; self.pendingJobs = pendingJobs
@@ -83,7 +84,7 @@ public struct SlurmUsage: Codable, Equatable, Sendable {
             totalGPUHours: totalGPUHours + o.totalGPUHours, todayGPUHours: todayGPUHours + o.todayGPUHours,
             monthGPUHours: monthGPUHours + o.monthGPUHours, daily: sum(daily, o.daily), monthly: sum(monthly, o.monthly),
             byGPUType: sum(byGPUType, o.byGPUType), byAccount: sum(byAccount, o.byAccount), byUser: sum(byUser, o.byUser),
-            running: running + o.running, pendingJobs: pendingJobs + o.pendingJobs)
+            running: running + o.running, pendingJobs: pendingJobs.flatMap { a in o.pendingJobs.map { a + $0 } })
     }
 }
 
@@ -123,7 +124,7 @@ public struct SlurmReport: Codable, Equatable, Sendable {
     public var others: SlurmUsage
     public var visibility: Visibility
     public var limits: [SlurmLimit]
-    /// ほかの人のジョブが見えないスパコンで、合計だけを取れたとき。
+    /// ほかの人のジョブが見えないか、見えているか確かめられないスパコンで、合計だけを取れたとき。
     public var hourly: HourlyTotal?
     private var wholeScope: Whole?  // 以前の版が保存したデータには無い
     public var whole: Whole { wholeScope ?? .account }
@@ -136,17 +137,17 @@ public struct SlurmReport: Codable, Equatable, Sendable {
 
     public var all: SlurmUsage { mine.adding(others) }
     /// ほかの人のジョブが見えていて、グラフや内訳も全体で出せるか。
-    public var showsAll: Bool { visibility != .hidden && visibility != .unavailable }
-    public func usage(for scope: UsageScope) -> SlurmUsage { scope == .me ? mine : all }
+    public var showsAll: Bool { visibility == .visible || visibility == .partial }
 
     /// ほかの人の累積。わからなければ nil。
     public var othersTotal: Double? { showsAll ? others.totalGPUHours : hourly?.others }
     /// 全体の累積。sreport の合計をそのまま使うと直近の分が抜けて自分より小さくなりうるので、
     /// どの場合も「自分の最新の値 + ほかの人」とする。
     public var wholeTotal: Double? { othersTotal.map { mine.totalGPUHours + $0 } }
-    /// 全体がわからなければ、自分の分で代える。
-    public func total(for scope: UsageScope) -> Double {
-        scope == .account ? wholeTotal ?? mine.totalGPUHours : mine.totalGPUHours
+    /// メニューバーに出す値。全体がわからなければ nil。自分の分で代えない。
+    public func total(for scope: UsageScope) -> Double? { scope == .me ? mine.totalGPUHours : wholeTotal }
+    public func runningGPUs(for scope: UsageScope) -> Int? {
+        scope == .me ? mine.runningGPUs : showsAll ? all.runningGPUs : nil
     }
 
     /// 「全体」の数字の読み方。補足が要らなければ nil。
@@ -154,10 +155,11 @@ public struct SlurmReport: Codable, Equatable, Sendable {
         switch visibility {
         case .visible: return others.totalGPUHours > 0 ? nil : String(localized: "この期間に、ほかの人はGPUを使っていません。")
         case .partial: return String(localized: "ほかの人のジョブを非公開にしているスパコンです。全体には、見えている分だけを含みます。")
-        case .hidden where hourly != nil:
+        case .hidden where hourly != nil, .unknown where hourly != nil:
             return String(localized: "ほかの人の分は1時間ごとの集計（sreport）で、直近の分を含みません。")
         case .hidden: return String(localized: "ほかの人のジョブを非公開にしているスパコンのため、\(whole.label)は集計できません。")
-        case .unknown: return String(localized: "ほかの人のジョブは1件も見つかりません。非公開になっている可能性もあります。")
+        case .unknown:
+            return String(localized: "ほかの人のジョブが1件も見つからず、非公開なのかも確認できないため、\(whole.label)は不明です。")
         case .unavailable: return nil
         }
     }
@@ -214,8 +216,8 @@ extension ClusterConfig {
     public func quota(for snapshot: UsageSnapshot) -> Quota? {
         if let s = snapshot.slurm {
             // 全体が見えないまま比べると、残りを実際より多く見せてしまう。
-            guard let limit = limitGPUHours, limit > 0, scope == .me || s.wholeTotal != nil else { return nil }
-            return Quota(used: s.total(for: scope), limit: limit)
+            guard let limit = limitGPUHours, limit > 0, let used = s.total(for: scope) else { return nil }
+            return Quota(used: used, limit: limit)
         }
         if let c = snapshot.custom, let used = c.used, let limit = c.limit, limit > 0 {
             return Quota(used: used, limit: limit)

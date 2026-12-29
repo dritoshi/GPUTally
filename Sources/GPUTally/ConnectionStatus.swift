@@ -3,12 +3,13 @@ import SwiftUI
 
 /// 取得結果から決まる、いま更新できる状態かどうか。
 enum ConnectionStatus: Equatable {
-    case waiting, live, offline, unreachable, needsLogin, hostKey(changed: Bool), config, failed
+    case waiting, live, offline, unreachable, noResponse, needsLogin, hostKey(changed: Bool), config, failed
 
     init(_ state: ClusterState, isOffline: Bool) {
         switch state.error {
         case nil: self = state.snapshot == nil ? .waiting : .live
-        case .unreachable, .timeout: self = isOffline ? .offline : .unreachable
+        case .unreachable: self = isOffline ? .offline : .unreachable
+        case .timeout: self = isOffline ? .offline : .noResponse
         case .needsLogin: self = .needsLogin
         case .hostKey(_, let changed): self = .hostKey(changed: changed)
         case .config: self = .config
@@ -22,6 +23,7 @@ enum ConnectionStatus: Equatable {
         case .live: return String(localized: "更新できています")
         case .offline: return String(localized: "Macがネットワークにつながっていません")
         case .unreachable: return String(localized: "スパコンに届きません")
+        case .noResponse: return String(localized: "スパコンの応答がありません")
         case .needsLogin: return String(localized: "認証が必要です")
         case .hostKey(let changed): return changed ? String(localized: "ホスト鍵が変わっています") : String(localized: "ホスト鍵の確認が必要です")
         case .config: return String(localized: "設定に不備があります")
@@ -34,6 +36,7 @@ enum ConnectionStatus: Equatable {
         case .waiting, .live: return ""
         case .offline: return String(localized: "Wi-Fiなどの接続を確認してください。")
         case .unreachable: return String(localized: "VPNが切れている可能性があります。VPNに接続すると自動で更新します。")
+        case .noResponse: return String(localized: "スパコンが混んでいるか、途中でVPNが切れた可能性があります。")
         case .needsLogin: return String(localized: "鍵がssh-agentに入っているか確認してください。パスワードやワンタイムパスワードが必要なら、ターミナルでログインします。")
         case .hostKey(let changed):
             return changed ? String(localized: "なりすましの可能性もあります。センターからホスト鍵変更の案内が出ていないか確認してください。")
@@ -51,6 +54,7 @@ enum ConnectionStatus: Equatable {
         case .live: return "checkmark.circle.fill"
         case .offline: return "wifi.slash"
         case .unreachable: return "network.slash"
+        case .noResponse: return "hourglass"
         case .needsLogin: return "key.fill"
         case .hostKey: return "exclamationmark.shield.fill"
         case .config: return "gearshape.fill"

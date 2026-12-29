@@ -27,14 +27,6 @@ public enum FetchError: LocalizedError, Equatable, Sendable {
         }
     }
 
-    /// VPN の切断などで届いていないとみられるもの。
-    public var isNetwork: Bool {
-        switch self {
-        case .unreachable, .timeout: return true
-        default: return false
-        }
-    }
-
     /// 本人が操作するまで、自動で再試行しても直らないもの。
     public var needsUser: Bool {
         switch self {
@@ -85,12 +77,18 @@ public struct NetworkTarget: Equatable, Sendable {
 public struct SSHClient: Sendable {
     public let executable: String
     public let timeout: Int
+    /// 受け取る出力の上限（バイト）。壊れた、または悪意のあるスパコンが出力し続けても、メモリーを使い切らないようにする。
+    public let outputLimit: Int
+    private static let connectTimeout = 20
 
     /// GPUTALLY_SSH は、テスト用に ssh を差し替えるための環境変数。
     public init(executable: String = ProcessInfo.processInfo.environment["GPUTALLY_SSH"] ?? "/usr/bin/ssh",
-                timeout: Int = 120) {
-        self.executable = executable; self.timeout = timeout
+                timeout: Int = 120, outputLimit: Int = 256 << 20) {
+        self.executable = executable; self.timeout = timeout; self.outputLimit = outputLimit
     }
+
+    /// スパコン側のスクリプトにかける時間の上限（秒）。手元より先に終わらせ、途中までの結果を受け取れるようにする。
+    var remoteLimit: Int { max(timeout - Self.connectTimeout, 1) }
 
     public func resolve(host: String) async -> ResolvedHost? {
         guard let r = try? await Self.run(executable, ["-G", "--", host], input: "", timeout: 10), r.status == 0 else { return nil }
@@ -123,13 +121,17 @@ public struct SSHClient: Sendable {
     public func run(host: String, script: String) async throws -> CommandResult {
         let args = await controlOptions(host: host) + [
             "-T",
+            "-a", "-x",  // 手元の ssh-agent と画面を、無人の間にスパコン側から使わせない
             "-o", "BatchMode=yes",  // パスワードを尋ねて止まらないようにする
-            "-o", "ConnectTimeout=20",
+            "-o", "ConnectTimeout=\(Self.connectTimeout)",
+            // ログイン済みの接続は使うが、自分は共有元にならない。共有元になると、時間切れで終了したときに、
+            // 相乗りしていたユーザーの端末まで切れる。
+            "-o", "ControlMaster=no",
             "-o", "RemoteCommand=none",
             "-o", "ClearAllForwardings=yes",
             "--", host, "bash", "-l", "-s",
         ]
-        let r = try await Self.run(executable, args, input: script, timeout: timeout)
+        let r = try await Self.run(executable, args, input: script, timeout: timeout, outputLimit: outputLimit)
         // 255 は ssh 自身の失敗。
         if r.status == 255 { throw Self.classify(r.stderr) }
         return r
@@ -141,15 +143,23 @@ public struct SSHClient: Sendable {
         return (try? await Self.run(executable, args, input: "", timeout: 10))?.status == 0
     }
 
+    /// ログイン済みの接続を切る。ユーザー自身の ControlPath を使う接続は、端末でも使われているので触らない。
+    public func closeSharedConnection(host: String) async {
+        let options = await controlOptions(host: host)
+        if !options.isEmpty { _ = try? await Self.run(executable, options + ["-O", "exit", "--", host], input: "", timeout: 5) }
+    }
+
     /// パスワードやワンタイムパスワードを端末で入力してもらうためのスクリプト。
-    /// 認証後の接続を裏に残し、アプリはそれを使い回す。
+    /// 認証後の接続を裏に残し、アプリはそれを使い回す。すでに残っていれば、増やさずにそれを使う。
     public func loginScript(host: String) async -> String {
         let options = await controlOptions(host: host).map(RemoteScript.quote).joined(separator: " ")
+        let ssh = RemoteScript.quote(executable), target = "-- " + RemoteScript.quote(host)
         func message(_ key: String.LocalizationValue) -> String { RemoteScript.quote(String(localized: key)) }
         return """
         #!/bin/sh
         echo \(message("GPUTally: スパコンに接続します"))
-        if \(RemoteScript.quote(executable)) -fNM \(options) -o ClearAllForwardings=yes -o ServerAliveInterval=60 -- \(RemoteScript.quote(host)); then
+        if \(ssh) \(options) -O check \(target) 2>/dev/null ||
+          \(ssh) -fNM \(options) -o ClearAllForwardings=yes -o ServerAliveInterval=60 \(target); then
           echo \(message("接続しました。このウインドウは閉じて構いません。"))
         else
           echo \(message("接続できませんでした。"))
@@ -178,58 +188,110 @@ public struct SSHClient: Sendable {
         return .connection(lines.last ?? String(localized: "sshが理由を示さずに終了しました"))
     }
 
-    static func run(_ path: String, _ args: [String], input: String, timeout: Int,
+    /// 呼び出し元の Task が取り消されたら、コマンドも終了する。
+    static func run(_ path: String, _ args: [String], input: String, timeout: Int, outputLimit: Int = 1 << 20,
                     environment: [String: String]? = nil) async throws -> CommandResult {
-        try await withCheckedThrowingContinuation { cont in
-            DispatchQueue.global(qos: .utility).async {
-                cont.resume(with: Result { try runBlocking(path, args, input: input, timeout: timeout, environment: environment) })
+        let child = Child()
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { cont in
+                DispatchQueue.global(qos: .utility).async {
+                    cont.resume(with: Result {
+                        try runBlocking(child, path, args, input: input, timeout: timeout, outputLimit: outputLimit, environment: environment)
+                    })
+                }
+            }
+        } onCancel: { child.stop(.cancelled) }
+    }
+
+    /// 起動したコマンド。別のスレッドから止められる。
+    private final class Child: @unchecked Sendable {
+        enum Reason { case cancelled, timedOut, tooMuchOutput }
+        private let lock = NSLock()
+        private let process = Process()
+        private var started = false
+        private var reason: Reason?
+
+        /// 止めた理由。自分で終わったなら nil。
+        var stopped: Reason? { lock.withLock { reason } }
+
+        func start(_ configure: (Process) -> Void) throws {
+            try lock.withLock {
+                if reason != nil { return }
+                configure(process)
+                try process.run()
+                started = true
             }
         }
+
+        func stop(_ why: Reason) {
+            lock.withLock {
+                if reason == nil { reason = why }
+                if started, process.isRunning { process.terminate() }
+            }
+        }
+
+        var status: Int32 { process.terminationStatus }
     }
 
     private final class Box: @unchecked Sendable {
         private let lock = NSLock()
         private var data = Data()
-        func append(_ d: Data) { lock.withLock { data.append(d) } }
+        /// limit を超えたら捨てて false を返す。
+        func append(_ d: Data, limit: Int) -> Bool {
+            lock.withLock {
+                guard data.count + d.count <= limit else { data = Data(); return false }
+                data.append(d)
+                return true
+            }
+        }
         /// ssh のメッセージには改行が CRLF の行がある。Swift は CRLF を1文字とみなし "\n" で分割できないので、揃えておく。
         var text: String {
             lock.withLock { String(decoding: data, as: UTF8.self) }.replacingOccurrences(of: "\r\n", with: "\n")
         }
     }
 
-    private static func runBlocking(_ path: String, _ args: [String], input: String, timeout: Int,
+    private static func runBlocking(_ child: Child, _ path: String, _ args: [String], input: String, timeout: Int, outputLimit: Int,
                                     environment: [String: String]?) throws -> CommandResult {
-        let p = Process()
-        p.executableURL = URL(fileURLWithPath: path)
-        p.arguments = args
-        if let environment { p.environment = environment }
         let stdin = Pipe(), stdout = Pipe(), stderr = Pipe()
-        p.standardInput = stdin; p.standardOutput = stdout; p.standardError = stderr
         // 相手が先に終了したとき、書き込みの SIGPIPE でアプリごと落ちないようにする。
         _ = fcntl(stdin.fileHandleForWriting.fileDescriptor, F_SETNOSIGPIPE, 1)
 
         let exited = DispatchSemaphore(value: 0)
-        p.terminationHandler = { _ in exited.signal() }
-        do { try p.run() } catch { throw FetchError.connection(String(localized: "sshを起動できません: \(error.localizedDescription)")) }
+        do {
+            try child.start { p in
+                p.executableURL = URL(fileURLWithPath: path)
+                p.arguments = args
+                if let environment { p.environment = environment }
+                p.standardInput = stdin; p.standardOutput = stdout; p.standardError = stderr
+                p.terminationHandler = { _ in exited.signal() }
+            }
+        } catch { throw FetchError.connection(String(localized: "sshを起動できません: \(error.localizedDescription)")) }
+        // 起動する前に取り消された。
+        if child.stopped != nil { throw CancellationError() }
 
         // 出力が多いとパイプが詰まるので、stdout と stderr を並行して読む。
         let out = Box(), err = Box()
         let readers = DispatchGroup()
         for (pipe, box) in [(stdout, out), (stderr, err)] {
             DispatchQueue.global(qos: .utility).async(group: readers) {
-                while case let chunk = pipe.fileHandleForReading.availableData, !chunk.isEmpty { box.append(chunk) }
+                while case let chunk = pipe.fileHandleForReading.availableData, !chunk.isEmpty {
+                    if !box.append(chunk, limit: outputLimit) { return child.stop(.tooMuchOutput) }
+                }
             }
         }
         try? stdin.fileHandleForWriting.write(contentsOf: Data(input.utf8))
         try? stdin.fileHandleForWriting.close()
 
-        if exited.wait(timeout: .now() + .seconds(timeout)) == .timedOut {
-            p.terminate()
-            throw FetchError.timeout(timeout)
+        if exited.wait(timeout: .now() + .seconds(timeout)) == .timedOut { child.stop(.timedOut) }
+        switch child.stopped {
+        case .cancelled: throw CancellationError()
+        case .timedOut: throw FetchError.timeout(timeout)
+        case .tooMuchOutput: throw FetchError.remote(String(localized: "スパコンからの出力が多すぎるため、読み取りを中止しました"))
+        case nil: break
         }
         // ControlPersist の常駐プロセスが出力先を握り続けることがあるので、終わりを待ち続けない。
         // ssh 自体は終了しているので、残りはパイプにある分だけ。途中で切れても、末尾の目印が無いことでわかる。
         _ = readers.wait(timeout: .now() + 2)
-        return CommandResult(status: p.terminationStatus, stdout: out.text, stderr: err.text)
+        return CommandResult(status: child.status, stdout: out.text, stderr: err.text)
     }
 }

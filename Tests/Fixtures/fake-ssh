@@ -9,7 +9,7 @@ for a in "$@"; do
       [ "${@: -1}" = viajump ] && printf 'proxyjump me@gate:2222,other\n'
       [ "${@: -1}" = viacommand ] && printf 'proxycommand nc x 22\n'
       exit 0 ;;
-    -O) exit 255 ;;
+    -O) case " $* " in *" loggedin "*) exit 0 ;; esac; exit 255 ;;
   esac
 done
 case " $* " in
@@ -17,6 +17,8 @@ case " $* " in
   *" newhost "*) printf 'No ED25519 host key is known for newhost and you have requested strict checking.\nHost key verification failed.\n' >&2; exit 255 ;;
   *" down "*) echo "ssh: connect to host down port 22: Operation timed out" >&2; exit 255 ;;
   *" slow "*) exec sleep 30 ;;
+  *" flood "*) exec yes ;;
+  *" loggedin "*) echo "すでにある接続を使わなかった" >&2; exit 255 ;;
   *" noslurm "*) export PATH="$dir/bin-date:/usr/bin:/bin" ;;
   *) export PATH="$dir/bin:/usr/bin:/bin" ;;
 esac
@@ -36,6 +38,17 @@ case " $* " in
   *" solo "*) export FAKE_ONLY_MINE=1 ;;
   *" noconfig "*) export FAKE_ONLY_MINE=1 FAKE_NO_CONFIG=1 ;;
   *" sharedslow "*) export FAKE_SLOW=1 ;;
+esac
+# 悪意のあるジョブ名、終わらないコマンド、記録や権限が足りないスパコン、壊れた時計（clock- の後の値をそのまま返す）。
+case " $* " in
+  *" evil "*) export FAKE_EVIL=1 ;;
+  *" hang "*) export FAKE_HANG=1 ;;
+  *" nogpu "*) export FAKE_TRES=none ;;
+  *" maybegpu "*) export FAKE_TRES=unknown ;;
+  *" noshare "*) export FAKE_SHARE_FAILS=1 ;;
+  *" noqueue "*) export FAKE_QUEUE_FAILS=1 ;;
+  *" noconfigreport "*) export FAKE_ONLY_MINE=1 FAKE_NO_CONFIG=1 FAKE_NO_REPORT=1 ;;
+  *" clock-"*) h=" $* "; h=${h##* clock-}; export FAKE_CLOCK=${h%% *} ;;
 esac
 # ControlPersist の常駐プロセスのように、出力先を握ったまま残る。
 case " $* " in *" persist "*) sleep 20 & ;; esac

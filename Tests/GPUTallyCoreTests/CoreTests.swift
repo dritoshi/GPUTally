@@ -28,25 +28,45 @@ func job(_ id: String = "1", _ start: Date, _ end: Date?, gpus: Int, elapsed: Ti
         // 枚数ではない TRES は数えない
         #expect(SlurmParser.gpuCount(tres: "gres/gpumem=40G,gres/gpuutil=90,gres/shard=5,cpu=2")?.total == 0)
         #expect(SlurmParser.gpuCount(tres: "")?.total == 0)
-        #expect(SlurmParser.gpuCount(tres: "gres/gpu=abc") == nil)
+        // 数字でない、負、桁あふれは、落ちずに「読めない」とする
+        for bad in ["gres/gpu=abc", "gres/gpu=-1", "gres/gpu=99999999999999999999", "gres/gpu:a=9223372036854775807,gres/gpu:b=1"] {
+            #expect(SlurmParser.gpuCount(tres: bad) == nil)
+        }
     }
 
     @Test func sacctLines() {
         let r = SlurmParser.sacct("""
+        before the first row
 
-        10|alice|g1|gpu|COMPLETED|1000|4600|3600|gres/gpu=2|train|v2|final
-        11|alice|g1|gpu|RUNNING|5000|Unknown|60|gres/gpu=1|run
-        12|alice|g1|gpu|PENDING|Unknown|Unknown|0||wait
-        13|alice|g1|gpu|CANCELLED by 1001|1000|2000|1000|cpu=1|x
-        broken line
-        14|alice|g1|gpu|COMPLETED|2026-01-01T00:00:00|4600|3600|gres/gpu=2|iso
+        10#alice#g1#gpu#COMPLETED#1000#4600#3600#gres/gpu=2#train|v2|final
+        11#alice#g1#gpu#RUNNING#5000#Unknown#60#gres/gpu=1#run
+        12#alice#g1#gpu#PENDING#Unknown#Unknown#0##wait
+        13#alice#g1#gpu#CANCELLED by 1001#1000#2000#1000#cpu=1#x
+        rest of a job name
+        broken#line
+        14#alice#g1#gpu#COMPLETED#2026-01-01T00:00:00#4600#3600#gres/gpu=2#iso
+        15#alice#g1#gpu#COMPLETED#1000#4600#nan#gres/gpu=2#x
+        16#alice#g1#gpu#RUNNING#99999999999999999#Unknown#1#gres/gpu=2#x
 
-        """)
+        """, delimiter: "#")
         #expect(r.jobs.count == 4)
-        #expect(r.unreadable == 2)
+        #expect(r.unreadable == 5)
         #expect(r.jobs[0].name == "train|v2|final")
         #expect(r.jobs[1].end == nil && r.jobs[1].start != nil)
         #expect(r.jobs[2].start == nil)
+    }
+
+    /// 結合文字で始まるジョブ名は、文字単位で分けると直前の区切りとくっつく。
+    @Test(arguments: ["\u{301}x", "\u{200D}x", "\u{FE0F}x", "\r\nx"])
+    func jobNameJoinsDelimiter(name: String) {
+        let r = SlurmParser.sacct("1ZZu1ZZaZZpZZCOMPLETEDZZ1000ZZ4600ZZ3600ZZgres/gpu=2ZZ\(name)\n", delimiter: "ZZ")
+        #expect(r.jobs.count == 1 && r.jobs.first?.gpus.total == 2 && r.unreadable == 0)
+    }
+
+    /// 桁の大きすぎる枚数を足しても落ちない。
+    @Test func hugeRunningCount() {
+        let job = RunningJob(id: "1", name: "", user: "", partition: "", gpus: .max, start: Date())
+        #expect(SlurmUsage(running: [job, job]).runningGPUs == .max)
     }
 
     @Test func sshareLimitsAreMinutes() {
@@ -57,12 +77,15 @@ func job(_ id: String = "1", _ start: Date, _ end: Date?, gpus: Int, elapsed: Ti
           lab|alice||gres/gpu=100
         """)
         #expect(l == [SlurmLimit(account: "lab", user: "", usedGPUHours: 500, limitGPUHours: 1000)])
+        #expect(SlurmParser.sshare("") == [])
+        #expect(SlurmParser.sshare("lab||gres/gpu=60000|gres/gpu=x") == nil && SlurmParser.sshare("error") == nil)
     }
 
     @Test func tresTracking() {
-        #expect(SlurmParser.tracksGPU("cpu|\nmem|\ngres|gpu\n"))
-        #expect(SlurmParser.tracksGPU("gres|gpu:a100"))
-        #expect(!SlurmParser.tracksGPU("cpu|\ngres|gpumem\n"))
+        #expect(SlurmParser.tracksGPU("cpu|\nmem|\ngres|gpu\n") == true)
+        #expect(SlurmParser.tracksGPU("gres|gpu:a100") == true)
+        #expect(SlurmParser.tracksGPU("cpu|\ngres|gpumem\n") == false)
+        #expect(SlurmParser.tracksGPU("\n") == nil)
     }
 
     @Test func privateData() {
@@ -101,14 +124,40 @@ func job(_ id: String = "1", _ start: Date, _ end: Date?, gpus: Int, elapsed: Ti
         #expect(SlurmParser.sreport("lab||gres/gpu|3600\nx|me|gres/gpu|60", me: ["me"]) == nil)
         #expect(SlurmParser.sreport("lab||gres/gpu|60\nlab|me|gres/gpu|3600", me: ["me"]) == nil)
         #expect(SlurmParser.sreport("", me: ["me"]) == nil)
+        // 読めない値を飛ばして合計を小さく見せない
+        #expect(SlurmParser.sreport("lab||gres/gpu|3600\nlab|bob|gres/gpu|nan", me: ["me"]) == nil)
     }
 
     @Test func sectionsIgnoreLoginMessages() {
-        let m = RemoteScript.marker
-        let s = RemoteScript.sections("Welcome!\n\(m) begin a\nx\n\n\(m) end a 0\nnoise\n\(m) begin b\ncut")
+        let script = RemoteScript.custom(ClusterConfig(), limit: 1), m = script.marker
+        let s = script.sections("Welcome!\n\(m) begin a\nx\n\n\(m) end a 0\nnoise\n\(m) begin b\ncut")
         #expect(s["a"]?.status == 0)
         #expect(s["a"]?.text.contains("x") == true)
-        #expect(s["b"]?.status == nil)
+        #expect(s["b"] == RemoteScript.Section())
+        #expect(script.sections("\(m) begin a\nx\n\(m) timeout\n")["a"]?.status == 124)
+        // 前の回の目印は通用しない
+        #expect(RemoteScript.custom(ClusterConfig(), limit: 1).sections("\(m) begin a\nx\n\(m) end a 0").isEmpty)
+    }
+
+    /// 端末に貼り付けてもらうコマンドで、記号が働かないようにする。
+    @Test func pastedWords() {
+        #expect(RemoteScript.word("me@hpc.example.org") == "me@hpc.example.org")
+        #expect(RemoteScript.word("~/.ssh/id_ed25519") == "~/.ssh/id_ed25519")
+        #expect(RemoteScript.word("~/my key;x") == "~/'my key;x'")
+        #expect(RemoteScript.word("$(x)") == "'$(x)'" && RemoteScript.word("鍵") == "'鍵'")
+    }
+
+    @Test func customValues() {
+        func parse(_ t: String) -> CustomUsage? { CustomParser.parse(t, pattern: #"(?<used>\S+)(?: (?<remaining>\S+))?"#, group: "", unit: "") }
+        #expect(parse("1,234.5")?.used == 1234.5)
+        for bad in ["nan", "inf", "1e999", "1e308 1e308"] { #expect(parse(bad) == nil) }
+    }
+
+    /// 照合に終わりが見えない正規表現でも、打ち切って戻る。
+    @Test func slowPattern() {
+        let started = Date()
+        #expect(CustomParser.parse(String(repeating: "a", count: 40) + "!", pattern: "^(a+)+$(?<used>x)?", group: "", unit: "", timeout: 1) == nil)
+        #expect(Date().timeIntervalSince(started) < 10)
     }
 
     /// 出力例は各センターの公式ドキュメントのもの。
@@ -159,7 +208,8 @@ func job(_ id: String = "1", _ start: Date, _ end: Date?, gpus: Int, elapsed: Ti
     @Test func rejectsOptionLikeHost() {
         #expect(ClusterConfig(sshHost: "-oProxyCommand=touch /tmp/x").validationError() != nil)
         #expect(ClusterConfig(sshHost: "a b").validationError() != nil)
-        #expect(ClusterConfig(sshHost: "user@hpc.example.org").validationError() == nil)
+        for bad in ["h;id", "$(id)", "`id`", "a|b", "u'@h", "h\u{7}"] { #expect(ClusterConfig(sshHost: bad).hostError() != nil) }
+        for good in ["user@hpc.example.org", #"LAB\user@hpc"#, "ssh://u@[::1]:22", "研究室"] { #expect(ClusterConfig(sshHost: good).hostError() == nil) }
     }
 }
 
@@ -186,8 +236,9 @@ func job(_ id: String = "1", _ start: Date, _ end: Date?, gpus: Int, elapsed: Ti
         #expect(abs(r.usage.todayGPUHours - 6) < 1e-9)
         #expect(r.usage.runningGPUs == 2 && r.usage.pendingJobs == 1)
         #expect(r.stale == 1)
-        // squeue が使えないときは照合せず、sacct の記録に従う
-        #expect(agg.aggregate(jobs: jobs, queue: nil).usage.runningGPUs == 10)
+        // squeue が使えないときは照合せず、sacct の記録に従う。待機中は0ではなく不明
+        let unknown = agg.aggregate(jobs: jobs, queue: nil).usage
+        #expect(unknown.runningGPUs == 10 && unknown.pendingJobs == nil && r.usage.adding(unknown).pendingJobs == nil)
     }
 
     /// 自分とほかの人を別々に集計して足した結果が、まとめて集計した結果と同じになる。
@@ -211,7 +262,25 @@ func job(_ id: String = "1", _ start: Date, _ end: Date?, gpus: Int, elapsed: Ti
                 .quota(for: UsageSnapshot(fetchedAt: now, periodStart: now, periodEnd: nil, slurm: r))?.fraction
         }
         #expect(fraction(.me, .hidden) == 0.2 && fraction(.account, .visible) == 0.5)
-        #expect(fraction(.account, .hidden) == nil && fraction(.account, .unavailable) == nil)
+        for v in [SlurmReport.Visibility.hidden, .unavailable, .unknown] { #expect(fraction(.account, v) == nil) }
+    }
+
+    /// メニューバーに、全体の代わりに自分の値を出さない。
+    @Test func unknownTotalIsNotMine() {
+        let mine = SlurmUsage(totalGPUHours: 20, running: [RunningJob(id: "1", name: "", user: "u", partition: "", gpus: 4, start: now)])
+        for v in [SlurmReport.Visibility.hidden, .unavailable, .unknown] {
+            let r = SlurmReport(user: "u", mine: mine, others: SlurmUsage(), visibility: v)
+            #expect(r.total(for: .account) == nil && r.runningGPUs(for: .account) == nil)
+            #expect(r.total(for: .me) == 20 && r.runningGPUs(for: .me) == 4)
+        }
+    }
+
+    /// 期間の始まりがどれだけ前でも、区間の探し方で値が変わらず、時間もかからない。
+    @Test func longPeriod() {
+        let a = Aggregator(calendar: tokyo, now: now, periodStart: at(1, 1, 1), dailyDays: 30), started = Date()
+        let u = a.aggregate(jobs: (0..<20_000).map { job("\($0)", at(2026, 11, 30, 20), at(2026, 12, 1, 4), gpus: 1) }, queue: []).usage
+        #expect(u.monthly.suffix(2).map(\.gpuHours) == [80_000, 80_000])
+        #expect(Date().timeIntervalSince(started) < 5)
     }
 
     @Test func excludesSuspendedTime() {

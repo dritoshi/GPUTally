@@ -34,14 +34,12 @@ public enum Updates {
     }
 
     public static func parse(_ data: Data) throws -> Release {
-        struct Response: Decodable { let tag_name: String, html_url: URL }
+        struct Response: Decodable { let tag_name: String }
         guard let r = try? JSONDecoder().decode(Response.self, from: data) else { throw Failure.unreadable }
         let version = r.tag_name.hasPrefix("v") ? String(r.tag_name.dropFirst()) : r.tag_name
-        // 応答に書かれたリンクをそのまま開くので、このレポジトリの中だけに限る。
-        guard numbers(version) != nil, r.html_url.absoluteString.hasPrefix(repository.absoluteString + "/") else {
-            throw Failure.unreadable
-        }
-        return Release(version: version, page: r.html_url)
+        guard numbers(version) != nil else { throw Failure.unreadable }
+        // 開くリンクは応答のものを使わず、版の番号から組み立てる。
+        return Release(version: version, page: repository.appendingPathComponent("releases/tag/\(r.tag_name)"))
     }
 
     /// 「0.10.0」は「0.9」より新しく、「1.0」と「1.0.0」は同じ。読めない版は、新しいとはみなさない。
@@ -54,6 +52,7 @@ public enum Updates {
 
     private static func numbers(_ version: String) -> [Int]? {
         let parts = version.split(separator: ".", omittingEmptySubsequences: false).map { Int($0) }
-        return parts.contains(where: { $0 == nil || $0! < 0 }) ? nil : parts.map { $0! }
+        let isPlain = version.utf8.allSatisfy { (0x30...0x39).contains($0) || $0 == UInt8(ascii: ".") }
+        return !isPlain || parts.contains(nil) ? nil : parts.map { $0! }
     }
 }

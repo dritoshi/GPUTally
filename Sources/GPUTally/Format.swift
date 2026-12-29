@@ -6,7 +6,12 @@ enum Format {
         v.formatted(.number.precision(.fractionLength(v < 1000 ? 1 : 0)))
     }
 
-    static func percent(_ f: Double) -> String { "\(Int((f * 100).rounded(.down)))%" }
+    static func percent(_ f: Double) -> String { rounded(f * 100, .down) + "%" }
+
+    /// 小数点以下を丸める。Int に変換すると、桁の大きすぎる値で落ちる。
+    private static func rounded(_ v: Double, _ rule: FloatingPointRoundingRule) -> String {
+        v.formatted(.number.precision(.fractionLength(0)).rounded(rule: rule))
+    }
 
     /// 全体に占める割合。わずかでも使っていれば0%にせず、他にも使った人がいれば100%にしない。
     static func share(_ part: Double, of whole: Double) -> String {
@@ -14,7 +19,7 @@ enum Format {
         let p = part / whole * 100
         if part > 0, p < 1 { return String(localized: "1%未満") }
         if part < whole, p > 99 { return String(localized: "99%超") }
-        return "\(Int(p.rounded()))%"
+        return rounded(p, .toNearestOrAwayFromZero) + "%"
     }
 
     static func day(_ d: Date) -> String { d.formatted(.dateTime.year().month().day()) }
@@ -30,9 +35,9 @@ enum Format {
     }
 
     static func elapsed(since d: Date) -> String {
-        let m = max(Int(Date().timeIntervalSince(d) / 60), 0)
-        let units: Set<Duration.UnitsFormatStyle.Unit> = m >= 24 * 60 ? [.days, .hours] : m >= 60 ? [.hours, .minutes] : [.minutes]
-        return Duration.seconds(m * 60).formatted(
+        let s = max(Date().timeIntervalSince(d), 0)
+        let units: Set<Duration.UnitsFormatStyle.Unit> = s >= 86400 ? [.days, .hours] : s >= 3600 ? [.hours, .minutes] : [.minutes]
+        return Duration.seconds(min(s, 1e15)).formatted(
             .units(allowed: units, width: .narrow, zeroValueUnits: .show(length: 1), fractionalPart: .hide(rounded: .down)))
     }
 

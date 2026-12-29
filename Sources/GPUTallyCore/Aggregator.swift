@@ -71,7 +71,7 @@ public struct Aggregator {
         }
 
         usage.running.sort { $0.start < $1.start }
-        usage.pendingJobs = queue?.filter { $0.state == "PENDING" }.count ?? 0
+        usage.pendingJobs = queue?.filter { $0.state == "PENDING" }.count
         usage.byGPUType = NamedHours.ranked(byType)
         usage.byAccount = NamedHours.ranked(byAccount)
         usage.byUser = NamedHours.ranked(byUser)
@@ -95,7 +95,14 @@ public struct Aggregator {
     }
 
     private func add(_ run: Run, to buckets: inout [Bucket]) {
-        for i in buckets.indices where buckets[i].start < run.end && buckets[i].end > run.start {
+        // 区間は古い順なので、実行の始まりを含む最初の区間を二分探索で見つける。
+        var i = 0, high = buckets.count
+        while i < high {
+            let mid = (i + high) / 2
+            if buckets[mid].end > run.start { high = mid } else { i = mid + 1 }
+        }
+        for i in i..<buckets.count {
+            guard buckets[i].start < run.end else { break }
             buckets[i].hours += run.hours(from: buckets[i].start, to: buckets[i].end) * Double(run.gpus.total)
         }
     }

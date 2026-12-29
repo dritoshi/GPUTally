@@ -94,12 +94,20 @@ public struct ClusterConfig: Codable, Identifiable, Equatable, Sendable {
         return choices.filter(next.contains) + next.filter { !choices.contains($0) }
     }
 
+    /// 取得する内容が同じか。表示名、上限、使う数字は、取得した後の見せ方だけに関わる。
+    public func fetchesSame(as other: ClusterConfig) -> Bool {
+        var c = self
+        c.name = other.name; c.limitGPUHours = other.limitGPUHours; c.scope = other.scope
+        return c == other
+    }
+
     /// 接続先だけの不備。ログインするだけなら、ほかの項目は未入力でもよい。
     public func hostError() -> String? {
         let host = sshHost.trimmingCharacters(in: .whitespaces)
         if host.isEmpty { return String(localized: "SSHの接続先が未入力です") }
         // "-oProxyCommand=..." のような値が ssh のオプションとして解釈されるのを防ぐ。
-        if host.hasPrefix("-") || host.contains(where: { $0.isWhitespace }) {
+        // 記号は ssh 自身も受け付けない。ssh の設定にある ProxyCommand などへ渡る前に止める。
+        if host.hasPrefix("-") || host.unicodeScalars.contains(where: { $0.properties.isWhitespace || $0.value < 0x20 || "'\"`$;&<>|(){}".unicodeScalars.contains($0) }) {
             return String(localized: "SSHの接続先に使えない文字が含まれています")
         }
         return nil
@@ -164,13 +172,13 @@ public struct CustomPreset: Identifiable, Sendable {
         CustomPreset(
             name: "ABCI 3.0 (show_point)",
             command: "show_point -g {group}",
-            pattern: #"^\s*{group}\s+\S+\s+\S+\s+(?<used>[\d,.]+)\s+(?<limit>[\d,.]+)\s+[\d.]+\s*$"#,
+            pattern: #"^\h*{group}\h+\S+\h+\S+\h+(?<used>[\d,.]+)\h+(?<limit>[\d,.]+)\h+[\d.]+\h*$"#,
             unit: String(localized: "ABCIポイント")),
         // gid / group_name / deposit / balance
         CustomPreset(
             name: "TSUBAME4.0 (t4-user-info)",
             command: "t4-user-info group point -g {group}",
-            pattern: #"^\s*\d+\s+{group}\s+[\d,.]+\s+(?<remaining>[\d,.]+)\s*$"#,
+            pattern: #"^\h*\d+\h+{group}\h+[\d,.]+\h+(?<remaining>[\d,.]+)\h*$"#,
             unit: String(localized: "TSUBAMEポイント")),
     ]
 }

@@ -15,6 +15,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         installMenu()
+        if let problem = store.loadProblem {
+            let alert = NSAlert()
+            alert.messageText = String(localized: "設定ファイルを読み取れませんでした")
+            alert.informativeText = problem
+            NSApp.activate(ignoringOtherApps: true)
+            alert.runModal()
+        }
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         statusItem.button?.target = self
         statusItem.button?.action = #selector(togglePopover)
@@ -36,6 +43,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         store.start()
         updater.setAutomatic(store.config.checksForUpdates)
         if store.config.clusters.isEmpty || CommandLine.arguments.contains("--open-settings") { showSettings() }
+    }
+
+    /// 「ターミナルでログイン」で残した接続を、アプリを終えた後まで残さない。
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        guard store.hasLogins else { return .terminateNow }
+        Task {
+            await store.closeLogins()
+            sender.reply(toApplicationShouldTerminate: true)
+        }
+        return .terminateLater
     }
 
     /// ポップオーバーはアプリの外観を引き継がないので、macOS 側で切り替わったときも含めて毎回伝える。
@@ -62,10 +79,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             switch store.config.menuBarDisplay {
             case .iconOnly: break
             case .used:
-                if let cluster, let s = snapshot.slurm { title = Format.hours(s.total(for: cluster.scope)) + "h" }
+                if let cluster, let s = snapshot.slurm { title = s.total(for: cluster.scope).map { Format.hours($0) + "h" } ?? "—" }
                 else if let v = snapshot.custom.flatMap({ $0.used ?? $0.remaining }) { title = Format.hours(v) }
             case .percent: title = quota.map { Format.percent($0.fraction) } ?? ""
-            case .runningGPUs: if let cluster, let s = snapshot.slurm { title = "\(s.usage(for: cluster.scope).runningGPUs) GPU" }
+            case .runningGPUs: if let cluster, let s = snapshot.slurm { title = "\(s.runningGPUs(for: cluster.scope).map(String.init) ?? "—") GPU" }
             }
         }
         button.title = title

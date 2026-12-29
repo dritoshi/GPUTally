@@ -1,3 +1,4 @@
 #!/bin/bash
 case " $* " in *" -U "*) [ -n "$FAKE_NO_SHARE" ] || printf '  lab-b\n lab-c\n  lab-b\n'; exit 0 ;; esac
+[ -n "$FAKE_SHARE_FAILS" ] && { echo "sshare: error" >&2; exit 1; }
 printf 'root|||cpu=100,gres/gpu=900\n lab-a||cpu=9000000,gres/gpu=300000|cpu=5000,gres/gpu=171000\n  lab-a|me||gres/gpu=90000\n'
