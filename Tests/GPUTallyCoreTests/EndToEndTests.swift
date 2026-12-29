@@ -373,7 +373,8 @@ private func fetcher(timeout: Int = 60, outputLimit: Int = 256 << 20) -> Fetcher
 
 @Suite struct DiagnoserTests {
     private func run(_ host: String, _ reach: Reachability = .reachable) async -> [DiagnosisStep.Kind: DiagnosisStep.Status] {
-        let ssh = SSHClient(executable: fixtures.appendingPathComponent("fake-ssh").path, timeout: 30)
+        // 制限時間はアプリと同じ標準の値にする。短くすると、遅いマシンでは正常でも時間切れになる。
+        let ssh = SSHClient(executable: fixtures.appendingPathComponent("fake-ssh").path)
         var last: [DiagnosisStep] = []
         for await s in Diagnoser(ssh: ssh, probe: { _ in reach }).run(ClusterConfig(sshHost: host)) { last = s }
         return Dictionary(uniqueKeysWithValues: last.map { ($0.kind, $0.status) })
@@ -381,7 +382,7 @@ private func fetcher(timeout: Int = 60, outputLimit: Int = 256 << 20) -> Fetcher
 
     @Test func passes() async {
         let r = await run("ok")
-        #expect(r[.config] == .ok && r[.network] == .ok && r[.login] == .ok && r[.usage] == .ok)
+        for kind in [DiagnosisStep.Kind.config, .network, .login, .usage] { #expect(r[kind] == .ok, "\(kind)") }
     }
 
     @Test func stopsAtNetwork() async {
